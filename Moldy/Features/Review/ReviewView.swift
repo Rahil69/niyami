@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct ReviewView: View {
-    let vm: BookingViewModel
+    @Bindable var vm: BookingViewModel
     @State private var confirming = false
 
     var body: some View {
@@ -29,7 +29,12 @@ struct ReviewView: View {
             }
 
             Section {
-                Label("Continuing holds the seats and opens the airline's secure payment page. This can't be undone.",
+                Toggle("Remember my details", isOn: $vm.rememberDetails)
+                Toggle("I accept the Terms & Conditions", isOn: $vm.acceptedTerms)
+            }
+
+            Section {
+                Label("Continuing holds the seats and opens the airline's secure card page. This can't be undone.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(.orange)
@@ -41,7 +46,7 @@ struct ReviewView: View {
                 } label: {
                     HStack { Spacer(); Text("Continue to payment"); Spacer() }
                 }
-                .disabled(vm.booking)
+                .disabled(vm.booking || !vm.acceptedTerms)
             }
         }
         .navigationTitle("Review")

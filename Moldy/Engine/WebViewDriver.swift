@@ -325,6 +325,22 @@ final class WebViewDriver {
         _ = try await run(js, ["fields": fields, "formSelector": formSelector])
     }
 
+    /// Tick the terms box and submit the maldivian.aero EXTMPI payment page
+    /// (the user already accepted terms in-app). Its fields are signed server-
+    /// side, so we only tick + submit; it then navigates to the BML portal.
+    func acceptExtmpiTerms() async throws {
+        let js = #"""
+          const t = document.querySelector('#terms_agree');
+          if (t) { t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); }
+          const b = document.querySelector('#form-submit');
+          if (b) { b.click(); return JSON.stringify({ ok: true }); }
+          const f = document.querySelector('form');
+          if (f) { f.submit(); return JSON.stringify({ ok: true }); }
+          return JSON.stringify({ ok: false });
+        """#
+        _ = try await run(js)
+    }
+
     /// Click an element (dispatches a real click, firing the site's handlers).
     @discardableResult
     func click(_ selector: String) async throws -> Bool {

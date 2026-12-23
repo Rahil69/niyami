@@ -18,7 +18,7 @@ struct ResultsView: View {
                     systemImage: "airplane.departure",
                     description: Text(vm.lastPageId == "FDCT"
                         ? "No flights on that date. Try another day."
-                        : "The engine returned \(vm.lastPageId) with no priced offers.")
+                        : "The engine returned \(vm.lastPageId) with no priced offers.\n\(vm.debug)")
                 )
             } else {
                 List {
