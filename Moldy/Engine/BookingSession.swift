@@ -1,0 +1,203 @@
+//
+//  BookingSession.swift
+//  Moldy
+//
+//  Created by Yazak on 23-12-26.
+//
+
+import Foundation
+
+/// Pairs the WebView driver with the engine identifiers that locate a booking
+/// (see docs/README.md "Authentication Model") and records them after every
+/// reply — including the out-of-band AjaxCall reply from the fare check, which
+/// carries no pageId of its own.
+///
+/// Not observable: the UI reacts to `BookingViewModel`, which mirrors the state
+/// the screens need. This holds the live engine state the flow reads back.
+@MainActor
+final class BookingSession {
+    let id: String
+    let driver: WebViewDriver
+    let createdAt = Date()
+
+    private(set) var pageTicket: String?
+    private(set) var jsessionid: String?
+    private(set) var lastPageId: String?
+    private(set) var lastPage: EnginePage?
+
+    /// The common fields (`LANGUAGE`, `SITE`, `OFFICE_ID`, …) present on the
+    /// first engine page and sent with every post. Captured once and reused.
+    private(set) var requestParameters: [String: String]?
+
+    init(id: String = "default", driver: WebViewDriver) {
+        self.id = id
+        self.driver = driver
+    }
+
+    // MARK: - Recording engine replies
+
+    /// Store the latest full page and keep the identifiers it quotes. A later
+    /// post must quote this `pageTicket`.
+    func remember(_ page: EnginePage) {
+        pageTicket = page.pageTicket
+        lastPageId = page.pageId
+        lastPage = page
+    }
+
+    @discardableResult
+    func read() async throws -> EnginePage {
+        let page = try await driver.readPage()
+        remember(page)
+        return page
+    }
+
+    @discardableResult
+    func capture(ids: [String], timeout: TimeInterval = 30) async throws -> EnginePage {
+        let page = try await driver.waitForPage(ids: ids, timeout: timeout)
+        remember(page)
+        return page
+    }
+
+    // MARK: - Form steps
+
+    /// Submit the current engine page's form and wait for the next page — the
+    /// shape every booking step past the fare check follows. `PAGE_TICKET` is
+    /// filled from the session when the caller omits it.
+    @discardableResult
+    func submitForm(
+        _ fields: [String: String],
+        expect ids: [String],
+        timeout: TimeInterval = 30
+    ) async throws -> EnginePage {
+        var fields = fields
+        if fields["PAGE_TICKET"] == nil { fields["PAGE_TICKET"] = pageTicket ?? "" }
+        try await driver.fillAndSubmit(fields: fields)
+        return try await capture(ids: ids, timeout: timeout)
+    }
+
+    // MARK: - Fare check (the AjaxCall step)
+
+    /// Run the fare check and record its reply: resolve the jsessionid, assemble
+    /// the fields, issue the AjaxCall, then model the priced-no-errors reply as
+    /// the ALPI passenger page.
+    ///
+    /// One-way: pass only `recoId`/`flightId`. A return priced as one round-trip
+    /// recommendation passes `returnFlightId` and leaves `returnRecoId` nil.
+    /// Pass `returnRecoId` only when each leg is priced separately.
+    @discardableResult
+    func fareCheck(
+        recoId: String,
+        flightId: String,
+        returnFlightId: String? = nil,
+        returnRecoId: String? = nil
+    ) async throws -> EnginePage {
+        let current = try await driver.readPage()
+        let context = try await driver.readEngineContext()
+
+        if requestParameters == nil, let parameters = context.requestParameters {
+            requestParameters = parameters
+        }
+
+        // The cookie is the most reliable jsessionid; then the page scrape, then
+        // what we already held.
+        let jsid = await driver.cookieJSESSIONID() ?? context.jsessionid ?? jsessionid
+        if let jsid { jsessionid = jsid }
+
+        let fields = fareFields(
+            recoId: recoId,
+            flightId: flightId,
+            returnFlightId: returnFlightId,
+            returnRecoId: returnRecoId,
+            requestParameters: context.requestParameters ?? requestParameters ?? [:],
+            current: current
+        )
+
+        let reply = try await driver.ajaxCall(uid: "FARE", jsessionid: jsid ?? "", fields: fields)
+        return recordFareReply(reply, current: current)
+    }
+
+    /// Assemble the fare-check form body. TRIP_TYPE/PRICING_TYPE come from
+    /// `business.Search`; the common fields from `requestParameters`;
+    /// PAGE_TICKET from the live page, falling back to the session.
+    private func fareFields(
+        recoId: String,
+        flightId: String,
+        returnFlightId: String?,
+        returnRecoId: String?,
+        requestParameters: [String: String],
+        current: EnginePage
+    ) -> [String: String] {
+        var fields = requestParameters
+        fields["TRIP_TYPE"] = current.business?["Search"]?["tripType"]?.string ?? ""
+        fields["PRICING_TYPE"] = current.business?["Search"]?["pricingType"]?.string ?? ""
+        fields["RECOMMENDATION_ID_1"] = recoId
+        fields["FLIGHT_ID_1"] = flightId
+        fields["IS_MILES_MODE"] = "false"
+        fields["PAGE_TICKET"] = current.pageTicket.isEmpty ? (pageTicket ?? "") : current.pageTicket
+        if let returnFlightId { fields["FLIGHT_ID_2"] = returnFlightId }
+        // A single round-trip reco (returnRecoId == recoId) must not send
+        // RECOMMENDATION_ID_2, or the engine answers 4002 (database error).
+        if let returnRecoId, returnRecoId != recoId {
+            fields["RECOMMENDATION_ID_2"] = returnRecoId
+        }
+        return fields
+    }
+
+    /// Fold an AjaxCall reply into the session state. The reply carries no
+    /// pageId (basefacts.PAGE stays FPOW); a priced reply with no errors is a
+    /// successful fare check, which the app models as ALPI.
+    @discardableResult
+    func recordFareReply(_ reply: AjaxReply, current: EnginePage) -> EnginePage {
+        let data = reply.data
+        if let sessionId = reply.sessionId { jsessionid = sessionId }
+
+        let globalErrors = data["errorList"]?["globalErrors"]
+        let errorCount = (globalErrors?["E"]?.array?.count ?? 0) + (globalErrors?["F"]?.array?.count ?? 0)
+        let priced = !(data["business"]?["Price"]?.isNull ?? true)
+
+        let pageId: String
+        if errorCount == 0 && priced {
+            pageId = "ALPI"
+        } else {
+            pageId = data["basefacts"]?["PAGE"]?.string ?? current.pageId
+        }
+
+        let page = EnginePage(
+            pageId: pageId,
+            pageTicket: data["pageTicket"]?.string ?? current.pageTicket,
+            business: data["business"],
+            errors: data["errorList"],
+            url: driver.currentURL
+        )
+        remember(page)
+        return page
+    }
+
+    // MARK: - Payment hand-off (human-in-the-loop)
+
+    /// Submit the booking confirmation form (BookTripPlan) and wait for the
+    /// hand-off to the BML payment host. The caller builds the field table from
+    /// `lastPage.business.PAYMENT`; the UI then reveals the WebView.
+    @discardableResult
+    func beginPayment(
+        _ fields: [String: String],
+        host pattern: String = "transaction.merchants.bankofmaldives.com.mv",
+        timeout: TimeInterval = 60
+    ) async throws -> String {
+        var fields = fields
+        if fields["PAGE_TICKET"] == nil { fields["PAGE_TICKET"] = pageTicket ?? "" }
+        try await driver.fillAndSubmit(fields: fields)
+        return try await driver.waitForURL(containing: pattern, timeout: timeout)
+    }
+
+    /// After the user pays in the visible WebView, the BML return redirects back
+    /// to the engine's confirmation page — a pageId containing CONF.
+    @discardableResult
+    func awaitConfirmation(timeout: TimeInterval = 300) async throws -> EnginePage {
+        let page = try await driver.waitForPage(
+            where: { $0.contains("CONF") }, timeout: timeout, label: "*CONF*"
+        )
+        remember(page)
+        return page
+    }
+}

@@ -1,22 +1,48 @@
-## Development
+# Moldy — agent notes
 
-When starting the dev server, use background mode:
+Native iOS (SwiftUI) booking client for Maldivian. A hidden `WKWebView` drives
+maldivian.aero / book.maldivian.aero; custom SwiftUI sits on top. The WebView is
+shown only for a Turnstile tap and the BML payment page.
 
+## Build & run
+
+```sh
+xcodebuild -project Moldy.xcodeproj -scheme Moldy \
+  -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 ```
-astro dev --background
+
+Install/launch on a booted simulator:
+
+```sh
+xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/Moldy.app
+xcrun simctl launch booted me.yazak.moldy
 ```
 
-Manage the background server with `astro dev stop`, `astro dev status`, and `astro dev logs`.
+## Conventions
 
-## Documentation
+- Swift 5 language mode, iOS 17+. Observation framework (`@Observable`), not
+  `ObservableObject`/`@Published`. `@Bindable var vm` in views that bind.
+- One type per file with the standard header block. `Features/<Feature>/`,
+  `Shared/`, `Support/`, `Engine/`. Views are `…View`; the flow store is
+  `BookingViewModel`.
+- The project uses a file-system-synchronized group: new files dropped under
+  `Moldy/` are picked up automatically, no project edits.
 
-Full documentation: https://docs.astro.build
+## The engine
 
-Consult these guides before working on related tasks:
+`docs/` is the spec: the page map (FPOW/ALPI/APIS/DFSR/PURC/CONF), the per-step
+field tables, and the payment hand-off. `Engine/WebViewDriver.swift` mirrors the
+page helpers; `Engine/BookingSession.swift` holds the engine state and steps.
 
-- [Adding pages, dynamic routes, or middleware](https://docs.astro.build/en/guides/routing/)
-- [Working with Astro components](https://docs.astro.build/en/basics/astro-components/)
-- [Using React, Vue, Svelte, or other framework components](https://docs.astro.build/en/guides/framework-components/)
-- [Adding or managing content](https://docs.astro.build/en/guides/content-collections/)
-- [Adding styles or using Tailwind](https://docs.astro.build/en/guides/styling/)
-- [Supporting multiple languages](https://docs.astro.build/en/guides/internationalization/)
+Do not add Turnstile stealth flags or a custom User-Agent — keep the WebView's
+own UA (a desktop UA trips Turnstile 600010). Turnstile and payment are
+human-in-the-loop by design.
+
+## Not yet validated
+
+The passenger → payment chain is built from the docs but hasn't been run against
+a live payload (needs a Turnstile tap; running it holds real seats / charges a
+card). The exact ALPI/APIS/DFSR ordering and the result/traveller parsing need a
+real run to confirm — `submitForm` accepts a loose set of next pageIds for now.
+Round-trip booking is disabled (needs the return flight/reco ids).
