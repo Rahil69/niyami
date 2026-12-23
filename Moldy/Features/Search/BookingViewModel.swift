@@ -429,31 +429,22 @@ final class BookingViewModel {
         )
     }
 
-    // MARK: - Booking: commit (HOLDS SEATS, then real payment)
+    // MARK: - Booking: official payment hand-off
 
-    /// Hold the seats (seats are held from here) and hand off to the BML payment
-    /// page. Only call from an explicit user confirmation.
-    func holdSeatsAndPay() async {
+    /// Hand off to the airline's own review + payment pages for the official
+    /// payment (it settles directly to the airline's BML merchant account).
+    ///
+    /// The hidden WebView is already on the engine's review page after the
+    /// passenger steps, so we just reveal it and let the user complete the
+    /// site's own confirm → card → pay flow, then detect the confirmation page
+    /// (a pageId containing CONF). Our code never posts BookTripPlan itself —
+    /// that broke the external-payment setup (engine error 4685-1004).
+    func payOnSite() async {
         booking = true
         bookingError = nil
+        showPayment = true
         do {
-            // Special-requests page, skipped. SEATS ARE HELD FROM HERE.
-            try await session.postAction(
-                "AddDynamicCatalogSelectionToTripPlan.action",
-                fields: ["TRANSACTION_ID": "RequestAdditionalInformation",
-                         "CONFIRM_SERVICE_SELECTION": "TRUE",
-                         "ACTION": "BOOK"],
-                charset: true,
-                expect: ["PURC"]
-            )
-            // BookTripPlan → auto-submits to maldivian.aero → BML. Reveal the
-            // WebView so the user completes card payment themselves.
-            showPayment = true
-            _ = try await session.postActionAwaitingURL(
-                "BookTripPlan.action", fields: confirmFields(), charset: true,
-                host: "transaction.merchants.bankofmaldives.com.mv"
-            )
-            let confirmation = try await session.awaitConfirmation(timeout: 600)
+            let confirmation = try await session.awaitConfirmation(timeout: 900)
             confirmationCode = confirmation.business?["PAYMENT"]?["recLoc"]?.coercedString ?? summary?.recLoc
             showPayment = false
             booking = false
@@ -461,33 +452,8 @@ final class BookingViewModel {
         } catch {
             showPayment = false
             booking = false
-            bookingError = "Booking/payment failed: \(error.localizedDescription)"
+            bookingError = "Couldn't confirm the booking automatically. If you completed payment on the airline page, check your email for the e-ticket."
         }
-    }
-
-    private func confirmFields() -> [String: String] {
-        let payment = session.lastPage?.business?["PAYMENT"]
-        let urls = payment?["externalPaymentBean"]?["externalPaymentURLMap"]
-        func url(_ key: String) -> String { urls?[key]?.string ?? "" }
-        return [
-            "REC_LOC": payment?["recLoc"]?.coercedString ?? summary?.recLoc ?? "",
-            "PAYMENT_TYPE": "EXT",
-            "DELIVERY_TYPE": "ETCKT",
-            "ACTION": "BOOK",
-            "SERVICE_PRICING_MODE": "UPDATE_PRICE_BOOK",
-            "CALLING_PAGE": "PURC",
-            "PLTG_FROMPAGE": "purc",
-            "PLTG_FROM_PURC": "TRUE",
-            "DIRECT_RETRIEVE": "true",
-            "REGISTER_START_OVER": "false",
-            "HOTEL_HBP": "false",
-            "DO_NOT_APPLY_BOOKING_FEE": "false",
-            "MERCHANT_URL": url("MERCHANT_URL"),
-            "CONFIRMATION_URL": url("CONFIRMATION_URL"),
-            "CANCELLATION_URL": url("CANCELLATION_URL"),
-            "KEEPALIVESESSION_URL": url("KEEPALIVESESSION_URL"),
-            "backToSearchUrl": url("backToSearchUrl"),
-        ]
     }
 
     // Drive the home search form through its real widgets (Select2 selects fire

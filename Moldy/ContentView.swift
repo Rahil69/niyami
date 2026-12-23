@@ -20,9 +20,9 @@ struct ContentView: View {
             if vm.webViewVisible {
                 VStack {
                     WebViewOverlayBanner(
-                        title: vm.showPayment ? "Payment" : "Search on the site",
+                        title: vm.showPayment ? "Secure payment" : "Search on the site",
                         message: vm.showPayment
-                            ? "Complete your card payment below. Don't close the app."
+                            ? "Confirm and pay by card on Maldivian's own page below. Don't close the app."
                             : "Pick From/To and tap the site's Search button. Results appear here automatically."
                     )
                     Spacer()
