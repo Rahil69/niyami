@@ -29,7 +29,7 @@ struct ReviewView: View {
             }
 
             Section {
-                Label("Confirming holds the seats and opens card payment. This can't be undone.",
+                Label("Continuing holds the seats and opens the airline's secure payment page. This can't be undone.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(.orange)
@@ -39,22 +39,22 @@ struct ReviewView: View {
                 Button(role: .destructive) {
                     confirming = true
                 } label: {
-                    HStack { Spacer(); Text("Hold seats & pay"); Spacer() }
+                    HStack { Spacer(); Text("Continue to payment"); Spacer() }
                 }
                 .disabled(vm.booking)
             }
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
-        .overlay { if vm.booking { BusyOverlay(text: "Holding seats…") } }
-        .confirmationDialog("Hold seats and continue to payment?",
+        .overlay { if vm.booking { BusyOverlay(text: "Opening payment…") } }
+        .confirmationDialog("Continue to the airline's payment page?",
                             isPresented: $confirming, titleVisibility: .visible) {
-            Button("Hold seats & pay", role: .destructive) {
-                Task { await vm.holdSeatsAndPay() }
+            Button("Continue to payment", role: .destructive) {
+                Task { await vm.payOnSite() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Real seats are held and you'll be charged on the payment page.")
+            Text("Seats are held and you'll pay by card on Maldivian's own secure page.")
         }
         .alert("Error", isPresented: .constant(vm.bookingError != nil)) {
             Button("OK") { vm.clearBookingError() }
