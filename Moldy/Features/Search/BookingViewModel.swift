@@ -185,6 +185,9 @@ final class BookingViewModel {
             "ret": tripType == .round ? Self.dateFormat.string(from: returnDate) : "",
             "tidRadio": tripType == .round ? "#tid_sb" : "#tid_ow",
             "nationality": nationality.uppercased(),
+            "adults": String(passengers.adults),
+            "children": String(passengers.children),
+            "infants": String(passengers.infants),
         ])
         debug = "set dep=\(snapshot?["dep"]?.string ?? "?") arr=\(snapshot?["arr"]?.string ?? "?") date=\(snapshot?["date"]?.string ?? "?")"
 
@@ -454,6 +457,12 @@ final class BookingViewModel {
       if (arr) { arr.value = dest; if ($) $(arr).trigger('change'); }
       const nat = document.getElementById('selnationality');
       if (nat) { nat.value = nationality; if ($) $(nat).trigger('change'); }
+      // Passenger counts are Bootstrap TouchSpin inputs — set value + change.
+      const pax = { seladults: adults, selchildren: children, selinfants: infants };
+      for (const id in pax) {
+        const el = document.getElementById(id);
+        if (el) { el.value = pax[id]; if ($) $(el).trigger('change'); }
+      }
       const d1 = document.getElementById('selddate1');
       if (d1) { d1.value = depart; if ($) $(d1).trigger('change'); }
       if (ret) {
