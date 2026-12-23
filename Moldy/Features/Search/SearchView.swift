@@ -100,6 +100,9 @@ struct SearchView: View {
             .listRowBackground(Color.accentColor)
             .foregroundStyle(.white)
         }
+        .alert("Search", isPresented: .constant(vm.bookingError != nil)) {
+            Button("OK") { vm.clearBookingError() }
+        } message: { Text(vm.bookingError ?? "") }
     }
 
     private func airportPicker(_ title: LocalizedStringKey, selection: Binding<String>, options: [Airport]) -> some View {

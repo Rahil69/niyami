@@ -147,7 +147,7 @@ final class WebViewDriver {
     private let navigator = Navigator()
 
     private static let engineBase = "https://book.maldivian.aero/plnext/MaldivianAero"
-    private static let pollInterval: UInt64 = 500_000_000 // 500ms, matching engine.ts
+    private static let pollInterval: UInt64 = 300_000_000 // 300ms
 
     init() {
         let config = WKWebViewConfiguration()
@@ -157,6 +157,7 @@ final class WebViewDriver {
         webView = WKWebView(frame: .zero, configuration: config)
         webView.isHidden = true
         webView.navigationDelegate = navigator
+        webView.uiDelegate = navigator
         // Do NOT set a custom user agent. The real booking engine's Turnstile
         // fails with 600010 when a desktop UA is paired with Android-WebView
         // Sec-CH-UA headers — keep WebView's own UA (see README). No stealth
@@ -267,10 +268,56 @@ final class WebViewDriver {
     // MARK: Forms
 
     /// Set the named fields on the page's form (creating hidden inputs for any
-    /// that are missing) and submit it. Mirrors `fillAndSubmit` in engine.ts.
+    /// that are missing) and submit it. Used for the engine's plain form posts,
+    /// which have no JS submit handler.
     func fillAndSubmit(fields: [String: String], formSelector: String = "form") async throws {
         _ = try await run(Self.fillAndSubmitJS, ["fields": fields, "formSelector": formSelector])
     }
+
+    /// Set the fields, then fire the form's own submit path (`requestSubmit`,
+    /// falling back to clicking the submit control). Unlike `fillAndSubmit`'s
+    /// bare `submit()`, this runs the site's submit handler — needed on the home
+    /// search form, whose handler executes Turnstile before posting.
+    func fillAndRequestSubmit(fields: [String: String], formSelector: String) async throws {
+        _ = try await run(Self.fillAndRequestSubmitJS, ["fields": fields, "formSelector": formSelector])
+    }
+
+    /// Set form field values without submitting (creates hidden inputs for any
+    /// that are missing).
+    func fill(fields: [String: String], formSelector: String) async throws {
+        let js = #"""
+          const f = document.querySelector(formSelector);
+          if (!f) throw new Error('no form');
+          for (const [name, value] of Object.entries(fields)) {
+            let el = f.querySelector('[name="' + name + '"]');
+            if (!el) {
+              el = document.createElement('input');
+              el.type = 'hidden';
+              el.name = name;
+              f.appendChild(el);
+            }
+            el.value = value;
+          }
+        """#
+        _ = try await run(js, ["fields": fields, "formSelector": formSelector])
+    }
+
+    /// Click an element (dispatches a real click, firing the site's handlers).
+    @discardableResult
+    func click(_ selector: String) async throws -> Bool {
+        let js = #"""
+          const el = document.querySelector(selector);
+          if (!el) return false;
+          el.click();
+          return true;
+        """#
+        return (try await run(js, ["selector": selector]) as? Bool) ?? false
+    }
+
+    /// Alerts the page fired since the last read (WKWebView drops them
+    /// otherwise). The home form reports a bad field with `alert()`.
+    var jsAlerts: [String] { navigator.alerts }
+    func clearAlerts() { navigator.alerts.removeAll() }
 
     // MARK: AjaxCall
 
@@ -312,7 +359,12 @@ final class WebViewDriver {
     /// A generic escape hatch for site-specific reads (e.g. the home page's
     /// airport/route catalog) that don't belong in the driver itself.
     func evaluateJSON(_ body: String) async throws -> JSONValue? {
-        guard let raw = try await run(body) as? String,
+        try await evaluateJSON(body, [:])
+    }
+
+    /// As above, with arguments passed into the JS function body by name.
+    func evaluateJSON(_ body: String, _ args: [String: Any]) async throws -> JSONValue? {
+        guard let raw = try await run(body, args) as? String,
               let data = raw.data(using: .utf8) else { return nil }
         return try? JSONValue(data: data)
     }
@@ -365,11 +417,26 @@ final class WebViewDriver {
 
 // MARK: - Navigation delegate
 
-private final class Navigator: NSObject, WKNavigationDelegate {
+private final class Navigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onFinish: ((WKNavigation?) -> Void)?
     var onFail: ((WKNavigation?, Error) -> Void)?
+    var alerts: [String] = []
 
     func clear() { onFinish = nil; onFail = nil }
+
+    // Capture and auto-dismiss alert()/confirm() so the page doesn't stall and
+    // we can see validation messages.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        alerts.append(message)
+        completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        alerts.append("[confirm] \(message)")
+        completionHandler(true)
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onFinish?(navigation)
@@ -450,6 +517,29 @@ extension WebViewDriver {
 
     // Issue the AjaxCall with the page's own cookies. `credentials: 'include'`
     // carries JSESSIONID; URLSearchParams gives the form-urlencoded body.
+    fileprivate static let fillAndRequestSubmitJS = #"""
+      const f = document.querySelector(formSelector);
+      if (!f) throw new Error('no form');
+      for (const [name, value] of Object.entries(fields)) {
+        let el = f.querySelector('[name="' + name + '"]');
+        if (!el) {
+          el = document.createElement('input');
+          el.type = 'hidden';
+          el.name = name;
+          f.appendChild(el);
+        }
+        el.value = value;
+      }
+      // Fire the site's own submit handler (which runs Turnstile), not a bare
+      // form.submit() that would skip it.
+      if (typeof f.requestSubmit === 'function') {
+        f.requestSubmit();
+      } else {
+        const btn = f.querySelector('[type="submit"], button');
+        if (btn) { btn.click(); } else { f.submit(); }
+      }
+    """#
+
     fileprivate static let ajaxJS = #"""
       const body = new URLSearchParams();
       for (const [k, v] of Object.entries(fields)) body.append(k, v);
