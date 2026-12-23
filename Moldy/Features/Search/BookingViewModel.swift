@@ -140,6 +140,10 @@ final class BookingViewModel {
         bookingError = nil
         results = []
 
+        // A previous search navigated the WebView into the engine, so make sure
+        // we're back on the home page with the search form before driving it.
+        await ensureSearchForm()
+
         // Drive the search invisibly: with a trusted token present, set the
         // fields and bare-submit, then wait for the flights page.
         debug = "submitting…"
@@ -172,6 +176,22 @@ final class BookingViewModel {
             fields["seladate1"] = Self.dateFormat.string(from: returnDate)
         }
         return fields
+    }
+
+    /// Reload the home page if its search form isn't present (a prior booking
+    /// navigated the WebView away). Waits for the form and jQuery/Select2.
+    private func ensureSearchForm() async {
+        if await searchFormReady() { return }
+        try? await session.driver.load(URL(string: "https://maldivian.aero/")!)
+        for _ in 0..<20 {
+            if await searchFormReady() { return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    private func searchFormReady() async -> Bool {
+        let js = #"return JSON.stringify({ r: !!(document.querySelector('#ibe-search') && window.jQuery) });"#
+        return (try? await session.driver.evaluateJSON(js))?["r"]?.bool ?? false
     }
 
     private func attemptInvisibleSubmit() async {
@@ -305,23 +325,43 @@ final class BookingViewModel {
     func submitPassengerDetails() async {
         booking = true
         bookingError = nil
+        var step = "traveller-info"
         do {
-            // 1. Open the traveller-information form.
-            try await session.submitForm(
-                ["FROM_PAX": "false", "TYPE": "AIR_TRIP_FARE", "CABIN": cabin],
+            // 1. Traveller information (AddElementsTravellerInformation → ALPI).
+            try await session.postAction(
+                "AddElementsTravellerInformation.action",
+                fields: ["FROM_PAX": "false", "TYPE": "AIR_TRIP_FARE", "CABIN": cabin],
                 expect: ["ALPI", "APIS", "DFSR", "PURC"]
             )
-            // 2. Names & contact.
-            try await session.submitForm(namesContactFields(), expect: ["APIS", "DFSR", "PURC"])
-            // 3. Travel documents.
-            let purc = try await session.submitForm(travelDocFields(), expect: ["DFSR", "PURC"])
+            // 2. Names & contact (AddElementsAPIS → APIS).
+            step = "names-contact"
+            try await session.postAction(
+                "AddElementsAPIS.action", fields: namesContactFields(), charset: true,
+                expect: ["APIS", "DFSR", "PURC"]
+            )
+            // 3. Travel documents (AddElementsDynamicCatalogFromAPIS → DFSR).
+            step = "travel-docs"
+            let purc = try await session.postAction(
+                "AddElementsDynamicCatalogFromAPIS.action", fields: travelDocFields(), charset: true,
+                expect: ["DFSR", "PURC"]
+            )
 
             summary = parseSummary(purc)
             booking = false
             path.append(.review)
         } catch {
+            // Capture the live page so we can see whether these engine pages have
+            // a submittable form at all (they may be SPAs needing an AjaxCall).
+            let info = try? await session.driver.evaluateJSON(#"""
+                return JSON.stringify({
+                  pageId: (window.pageDefinitionConfig && window.pageDefinitionConfig.pageId) || '?',
+                  forms: document.forms.length,
+                  action: document.forms.length ? String(document.forms[0].action) : 'none',
+                  names: Array.from(document.forms).map(f => f.getAttribute('name') || f.id || '?').join(',')
+                });
+            """#)
             booking = false
-            bookingError = "Couldn't save passenger details: \(error.localizedDescription)"
+            bookingError = "Step '\(step)' failed (\(error.localizedDescription))\npage=\(info?["pageId"]?.string ?? "?") forms=\(info?["forms"]?.int ?? -1)\naction=\(info?["action"]?.string ?? "?")\nnames=\(info?["names"]?.string ?? "?")"
         }
     }
 
@@ -398,16 +438,21 @@ final class BookingViewModel {
         bookingError = nil
         do {
             // Special-requests page, skipped. SEATS ARE HELD FROM HERE.
-            try await session.submitForm(
-                ["TRANSACTION_ID": "RequestAdditionalInformation",
-                 "CONFIRM_SERVICE_SELECTION": "TRUE",
-                 "ACTION": "BOOK"],
+            try await session.postAction(
+                "AddDynamicCatalogSelectionToTripPlan.action",
+                fields: ["TRANSACTION_ID": "RequestAdditionalInformation",
+                         "CONFIRM_SERVICE_SELECTION": "TRUE",
+                         "ACTION": "BOOK"],
+                charset: true,
                 expect: ["PURC"]
             )
             // BookTripPlan → auto-submits to maldivian.aero → BML. Reveal the
             // WebView so the user completes card payment themselves.
             showPayment = true
-            _ = try await session.beginPayment(confirmFields())
+            _ = try await session.postActionAwaitingURL(
+                "BookTripPlan.action", fields: confirmFields(), charset: true,
+                host: "transaction.merchants.bankofmaldives.com.mv"
+            )
             let confirmation = try await session.awaitConfirmation(timeout: 600)
             confirmationCode = confirmation.business?["PAYMENT"]?["recLoc"]?.coercedString ?? summary?.recLoc
             showPayment = false

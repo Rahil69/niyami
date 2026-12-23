@@ -282,6 +282,29 @@ final class WebViewDriver {
         _ = try await run(Self.fillAndRequestSubmitJS, ["fields": fields, "formSelector": formSelector])
     }
 
+    /// Create a hidden form, fill it, and submit it (a navigating POST). Used
+    /// for the engine's booking steps, whose SPA pages carry no form of their
+    /// own — the page navigates to the next engine page.
+    func createAndSubmitForm(action: String, fields: [String: String]) async throws {
+        let js = #"""
+          const f = document.createElement('form');
+          f.method = 'POST';
+          f.action = action;
+          f.style.display = 'none';
+          f.acceptCharset = 'iso-8859-1';
+          for (const [name, value] of Object.entries(fields)) {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+            f.appendChild(input);
+          }
+          document.body.appendChild(f);
+          f.submit();
+        """#
+        _ = try await run(js, ["action": action, "fields": fields])
+    }
+
     /// Set form field values without submitting (creates hidden inputs for any
     /// that are missing).
     func fill(fields: [String: String], formSelector: String) async throws {

@@ -75,6 +75,65 @@ final class BookingSession {
         return try await capture(ids: ids, timeout: timeout)
     }
 
+    // MARK: - Booking steps (navigating POSTs)
+
+    private static let engineBase = "https://book.maldivian.aero/plnext/MaldivianAero"
+
+    /// POST a booking action by creating and submitting a hidden form, then wait
+    /// for the next engine page. The engine SPA pages have no form, so we build
+    /// one: `<engineBase>/<action>;jsessionid=<id>` carrying the common request
+    /// parameters, the latest PAGE_TICKET, and the step's own fields.
+    @discardableResult
+    func postAction(
+        _ action: String,
+        fields: [String: String],
+        charset: Bool = false,
+        expect ids: [String],
+        timeout: TimeInterval = 30
+    ) async throws -> EnginePage {
+        let url = await actionURL(action, charset: charset)
+        let all = await allFields(fields)
+        try await driver.createAndSubmitForm(action: url, fields: all)
+        return try await capture(ids: ids, timeout: timeout)
+    }
+
+    /// Like `postAction`, but resolves on a URL (the payment hand-off) instead of
+    /// an engine pageId.
+    @discardableResult
+    func postActionAwaitingURL(
+        _ action: String,
+        fields: [String: String],
+        charset: Bool = false,
+        host pattern: String,
+        timeout: TimeInterval = 60
+    ) async throws -> String {
+        let url = await actionURL(action, charset: charset)
+        let all = await allFields(fields)
+        try await driver.createAndSubmitForm(action: url, fields: all)
+        return try await driver.waitForURL(containing: pattern, timeout: timeout)
+    }
+
+    private func actionURL(_ action: String, charset: Bool) async -> String {
+        var jsid = jsessionid
+        if jsid == nil { jsid = await driver.cookieJSESSIONID() }
+        var url = "\(Self.engineBase)/\(action);jsessionid=\(jsid ?? "")"
+        if charset { url += "?X-Accept-Charset=iso-8859-1" }
+        return url
+    }
+
+    /// The common fields every post carries, plus the latest PAGE_TICKET, merged
+    /// with the step's own fields.
+    private func allFields(_ fields: [String: String]) async -> [String: String] {
+        if requestParameters == nil {
+            let context = try? await driver.readEngineContext()
+            requestParameters = context?.requestParameters
+        }
+        var all = requestParameters ?? [:]
+        all["PAGE_TICKET"] = pageTicket ?? ""
+        for (key, value) in fields { all[key] = value }
+        return all
+    }
+
     // MARK: - Fare check (the AjaxCall step)
 
     /// Run the fare check and record its reply: resolve the jsessionid, assemble
