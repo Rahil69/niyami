@@ -18,12 +18,20 @@ struct ContentView: View {
                 .ignoresSafeArea()
 
             if vm.webViewVisible {
-                WebViewOverlayBanner(
-                    title: vm.showPayment ? "Payment" : "Quick check",
-                    message: vm.showPayment
-                        ? "Complete your card payment below. Don't close the app."
-                        : "Complete the verification below to continue."
-                )
+                VStack {
+                    WebViewOverlayBanner(
+                        title: vm.showPayment ? "Payment" : "Search on the site",
+                        message: vm.showPayment
+                            ? "Complete your card payment below. Don't close the app."
+                            : "Pick From/To and tap the site's Search button. Results appear here automatically."
+                    )
+                    Spacer()
+                    if !vm.showPayment {
+                        Button("Done") { vm.showVerification = false }
+                            .buttonStyle(.borderedProminent)
+                            .padding(.bottom, 32)
+                    }
+                }
             } else {
                 Color(.systemGroupedBackground).ignoresSafeArea()
                 SearchView(vm: vm)

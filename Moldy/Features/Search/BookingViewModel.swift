@@ -48,6 +48,9 @@ final class BookingViewModel {
     private(set) var confirmationCode: String?
     private var cabin = ""
 
+    /// Live engine state, shown in the search screen's diagnostics row.
+    private(set) var debug = "—"
+
     /// The engine WebView is only revealed for a Turnstile tap or the BML page.
     var webViewVisible: Bool { showVerification || showPayment }
 
@@ -134,54 +137,90 @@ final class BookingViewModel {
     func search() async {
         guard !originCode.isEmpty, !destinationCode.isEmpty else { return }
         phase = .searching
+        bookingError = nil
         results = []
-        do {
-            try await ensureReady()
 
-            var fields: [String: String] = [
-                "tid": tripType.tid,
-                "seldcity1": originCode,
-                "selacity1": destinationCode,
-                "selddate1": Self.dateFormat.string(from: departDate),
-                "seladults": String(passengers.adults),
-                "selchildren": String(passengers.children),
-                "selinfants": String(passengers.infants),
-                "selnationality": nationality.uppercased(),
-            ]
-            if tripType == .round {
-                fields["seladate1"] = Self.dateFormat.string(from: returnDate)
-            }
-
-            try await session.driver.fillAndSubmit(fields: fields, formSelector: "#ibe-search")
-
-            // The reply auto-submits to the engine; land on FPOW (flights) or
-            // FDCT (no flights that day).
-            let page = try await session.capture(ids: ["FPOW", "FDCT"], timeout: 45)
-            lastPageId = page.pageId
-            results = parseResults(page)
-            path = [.results]
-            phase = .ready
-        } catch {
-            phase = .error("Search failed: \(error.localizedDescription)")
+        // Drive the search invisibly: with a trusted token present, set the
+        // fields and bare-submit, then wait for the flights page.
+        debug = "submitting…"
+        await attemptInvisibleSubmit()
+        debug += " · posted · waiting for engine…"
+        if let page = try? await session.driver.waitForPage(ids: ["FPOW", "FDCT"], timeout: 15) {
+            finishSearch(page)
+            return
         }
+
+        // Didn't reach the flights page — surface exactly where it stopped so we
+        // can tell a rejected token (GERR) from a timing issue.
+        let reached = (try? await session.driver.readPage().pageId) ?? "?"
+        phase = .ready
+        bookingError = "Didn't reach flights (engine=\(reached)).\n\(debug)"
     }
 
-    /// The home form needs `ibe.ready` and a Turnstile token. If it isn't ready
-    /// quickly, Turnstile is probably challenging — reveal the WebView so the
-    /// user can tap it, then wait for the token.
-    private func ensureReady() async throws {
-        let condition = """
-            window.ibe && window.ibe.ready === true \
-            && document.querySelector('[name="cf-turnstile-response"]') \
-            && document.querySelector('[name="cf-turnstile-response"]').value
-            """
-        do {
-            try await session.driver.waitForCondition(condition, timeout: 6)
-        } catch {
-            showVerification = true
-            defer { showVerification = false }
-            try await session.driver.waitForCondition(condition, timeout: 120)
+    private func searchFields() -> [String: String] {
+        var fields: [String: String] = [
+            "tid": tripType.tid,
+            "seldcity1": originCode,
+            "selacity1": destinationCode,
+            "selddate1": Self.dateFormat.string(from: departDate),
+            "seladults": String(passengers.adults),
+            "selchildren": String(passengers.children),
+            "selinfants": String(passengers.infants),
+            "selnationality": nationality.uppercased(),
+        ]
+        if tripType == .round {
+            fields["seladate1"] = Self.dateFormat.string(from: returnDate)
         }
+        return fields
+    }
+
+    private func attemptInvisibleSubmit() async {
+        // Drive the site's own widgets so its validation and submit handler run
+        // exactly as for a real user: Select2 dropdowns (set the <select> + fire
+        // jQuery change), the readonly date inputs, and the trip-type radio.
+        let snapshot = try? await session.driver.evaluateJSON(Self.driveFormJS, [
+            "origin": originCode,
+            "dest": destinationCode,
+            "depart": Self.dateFormat.string(from: departDate),
+            "ret": tripType == .round ? Self.dateFormat.string(from: returnDate) : "",
+            "tidRadio": tripType == .round ? "#tid_sb" : "#tid_ow",
+            "nationality": nationality.uppercased(),
+        ])
+        debug = "set dep=\(snapshot?["dep"]?.string ?? "?") arr=\(snapshot?["arr"]?.string ?? "?") date=\(snapshot?["date"]?.string ?? "?")"
+
+        // Click the site's Search button: it validates (now passing) and runs
+        // Turnstile. If the token isn't already present (real devices get one
+        // on load), this triggers it.
+        if !(await tokenPresent()) {
+            try? await session.driver.click("#ibe-search button[type=\"submit\"]")
+            for _ in 0..<8 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if await tokenPresent() { break }
+            }
+        }
+        let got = await tokenPresent()
+        debug += " · token=\(got)"
+        guard got else { return }
+
+        // All widgets are set and the token is in; bare-submit posts the correct
+        // Select2 values + token straight to the engine.
+        try? await session.driver.fillAndSubmit(fields: [:], formSelector: "#ibe-search")
+    }
+
+    private func tokenPresent() async -> Bool {
+        let js = #"""
+          const t = document.querySelector('[name="cf-turnstile-response"]');
+          return JSON.stringify({ v: !!(t && t.value) });
+        """#
+        return (try? await session.driver.evaluateJSON(js))?["v"]?.bool ?? false
+    }
+
+    private func finishSearch(_ page: EnginePage) {
+        session.remember(page)
+        lastPageId = page.pageId
+        results = parseResults(page)
+        path = [.results]
+        phase = .ready
     }
 
     /// Flatten `business.Availability.recommendationList` into native fare rows.
@@ -402,6 +441,31 @@ final class BookingViewModel {
             "backToSearchUrl": url("backToSearchUrl"),
         ]
     }
+
+    // Drive the home search form through its real widgets (Select2 selects fire
+    // jQuery `change`; the date inputs are readonly text; tid is a radio).
+    private static let driveFormJS = #"""
+      const $ = window.jQuery;
+      const radio = document.querySelector(tidRadio);
+      if (radio) radio.click();
+      const dep = document.getElementById('seldcity1');
+      const arr = document.getElementById('selacity1');
+      if (dep) { dep.value = origin; if ($) $(dep).trigger('change'); }
+      if (arr) { arr.value = dest; if ($) $(arr).trigger('change'); }
+      const nat = document.getElementById('selnationality');
+      if (nat) { nat.value = nationality; if ($) $(nat).trigger('change'); }
+      const d1 = document.getElementById('selddate1');
+      if (d1) { d1.value = depart; if ($) $(d1).trigger('change'); }
+      if (ret) {
+        const d2 = document.getElementById('seladate1');
+        if (d2) { d2.value = ret; if ($) $(d2).trigger('change'); }
+      }
+      return JSON.stringify({
+        dep: dep ? dep.value : '',
+        arr: arr ? arr.value : '',
+        date: d1 ? d1.value : ''
+      });
+    """#
 
     // Find `ibe.init(` and brace-walk its two object-literal arguments.
     private static let catalogJS = #"""
