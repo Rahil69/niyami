@@ -34,6 +34,16 @@ final class BookingSession {
         self.driver = driver
     }
 
+    /// Clear booking state so a new search can't reuse a stale engine session
+    /// (jsessionid / pageTicket / common params) from a previous booking.
+    func reset() {
+        pageTicket = nil
+        jsessionid = nil
+        lastPageId = nil
+        lastPage = nil
+        requestParameters = nil
+    }
+
     // MARK: - Recording engine replies
 
     /// Store the latest full page and keep the identifiers it quotes. A later
@@ -113,6 +123,14 @@ final class BookingSession {
         return try await driver.waitForURL(containing: pattern, timeout: timeout)
     }
 
+    /// POST an action and return immediately (no engine pageId to wait for —
+    /// the reply navigates off to another site, e.g. BookTripPlan → EXTMPI).
+    func postActionNavigate(_ action: String, fields: [String: String], charset: Bool = false) async throws {
+        let url = await actionURL(action, charset: charset)
+        let all = await allFields(fields)
+        try await driver.createAndSubmitForm(action: url, fields: all)
+    }
+
     private func actionURL(_ action: String, charset: Bool) async -> String {
         var jsid = jsessionid
         if jsid == nil { jsid = await driver.cookieJSESSIONID() }
@@ -157,9 +175,12 @@ final class BookingSession {
             requestParameters = parameters
         }
 
-        // The cookie is the most reliable jsessionid; then the page scrape, then
-        // what we already held.
-        let jsid = await driver.cookieJSESSIONID() ?? context.jsessionid ?? jsessionid
+        // Prefer the jsessionid scraped from the CURRENT engine page: it always
+        // matches the FPOW we're pricing. The cookie can be stale/ambiguous
+        // after a booking detour, and `jsessionid` may hold an old value.
+        var jsid = context.jsessionid
+        if jsid == nil { jsid = await driver.cookieJSESSIONID() }
+        if jsid == nil { jsid = jsessionid }
         if let jsid { jsessionid = jsid }
 
         let fields = fareFields(

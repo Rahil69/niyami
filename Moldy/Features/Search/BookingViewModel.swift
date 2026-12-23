@@ -40,6 +40,8 @@ final class BookingViewModel {
     // Booking state (populated once a fare is chosen).
     var travellers: [TravellerInput] = []
     var contact = ContactInfo()
+    var rememberDetails = false
+    var acceptedTerms = false
     private(set) var selectedFare: FareOption?
     private(set) var summary: BookingSummary?
     private(set) var booking = false
@@ -139,6 +141,7 @@ final class BookingViewModel {
         phase = .searching
         bookingError = nil
         results = []
+        session.reset() // drop any stale engine session from a prior booking
 
         // A previous search navigated the WebView into the engine, so make sure
         // we're back on the home page with the search form before driving it.
@@ -154,8 +157,20 @@ final class BookingViewModel {
             return
         }
 
-        // Didn't reach the flights page — surface exactly where it stopped so we
-        // can tell a rejected token (GERR) from a timing issue.
+        // Invisible search didn't go through — usually Turnstile is challenging
+        // (no auto-token). Reveal the pre-filled form so the user can solve the
+        // check and tap the site's Search button; we detect FPOW and return to
+        // native results.
+        await ensureSearchForm()
+        await driveForm()
+        showVerification = true
+        if let page = try? await session.driver.waitForPage(ids: ["FPOW", "FDCT"], timeout: 180) {
+            showVerification = false
+            finishSearch(page)
+            return
+        }
+        showVerification = false
+
         let reached = (try? await session.driver.readPage().pageId) ?? "?"
         phase = .ready
         bookingError = "Didn't reach flights (engine=\(reached)).\n\(debug)"
@@ -194,11 +209,12 @@ final class BookingViewModel {
         return (try? await session.driver.evaluateJSON(js))?["r"]?.bool ?? false
     }
 
-    private func attemptInvisibleSubmit() async {
-        // Drive the site's own widgets so its validation and submit handler run
-        // exactly as for a real user: Select2 dropdowns (set the <select> + fire
-        // jQuery change), the readonly date inputs, and the trip-type radio.
-        let snapshot = try? await session.driver.evaluateJSON(Self.driveFormJS, [
+    /// Drive the site's own widgets so its validation and submit handler run
+    /// exactly as for a real user: Select2 dropdowns (set the <select> + fire
+    /// jQuery change), the readonly date inputs, the trip-type radio, pax.
+    @discardableResult
+    private func driveForm() async -> JSONValue? {
+        try? await session.driver.evaluateJSON(Self.driveFormJS, [
             "origin": originCode,
             "dest": destinationCode,
             "depart": Self.dateFormat.string(from: departDate),
@@ -209,6 +225,10 @@ final class BookingViewModel {
             "children": String(passengers.children),
             "infants": String(passengers.infants),
         ])
+    }
+
+    private func attemptInvisibleSubmit() async {
+        let snapshot = await driveForm()
         debug = "set dep=\(snapshot?["dep"]?.string ?? "?") arr=\(snapshot?["arr"]?.string ?? "?") date=\(snapshot?["date"]?.string ?? "?")"
 
         // Click the site's Search button: it validates (now passing) and runs
@@ -242,6 +262,15 @@ final class BookingViewModel {
         session.remember(page)
         lastPageId = page.pageId
         results = parseResults(page)
+        if results.isEmpty {
+            // Diagnose: is Availability empty (sold out / no flights) or shaped
+            // differently than we parse?
+            let av = page.business?["Availability"]
+            let keys = av?.object?.keys.sorted().joined(separator: ",") ?? "nil"
+            let recos = av?["recommendationList"]?.array?.count ?? -1
+            let bounds = av?["proposedBounds"]?.array?.count ?? -1
+            debug = "Availability keys=[\(keys)]\nrecos=\(recos) bounds=\(bounds)"
+        }
         path = [.results]
         phase = .ready
     }
@@ -287,6 +316,16 @@ final class BookingViewModel {
             if travellers.isEmpty { travellers = defaultTravellers() }
             booking = false
             path.append(.passengers)
+        } catch let e as WebViewDriverError {
+            booking = false
+            if case .ajaxNotJSON = e {
+                // Engine session expired — refresh the results so the user can
+                // re-pick against a live session instead of seeing an error.
+                bookingError = "Those results had expired — refreshed them. Please pick your flight again."
+                await search()
+            } else {
+                bookingError = "Fare check failed: \(e)"
+            }
         } catch {
             booking = false
             bookingError = "Fare check failed: \(error.localizedDescription)"
@@ -442,8 +481,34 @@ final class BookingViewModel {
     func payOnSite() async {
         booking = true
         bookingError = nil
-        showPayment = true
+        let bml = "transaction.merchants.bankofmaldives.com.mv"
+        var step = "skip"
         do {
+            // 1. Skip special requests → PURC review. SEATS ARE HELD FROM HERE.
+            try await session.postAction(
+                "AddDynamicCatalogSelectionToTripPlan.action",
+                fields: ["TRANSACTION_ID": "RequestAdditionalInformation",
+                         "CONFIRM_SERVICE_SELECTION": "TRUE",
+                         "ACTION": "BOOK"],
+                charset: true,
+                expect: ["PURC"]
+            )
+            // 2. BookTripPlan → auto-submits to maldivian.aero/EXTMPI/payment.action.
+            //    Reveal the WebView here: the EXTMPI terms page and the BML card
+            //    page are Cloudflare-protected and bounce a hidden WebView, so
+            //    they must load visibly. The user ticks terms + pays on the
+            //    airline's own pages, then the engine lands on CONF.
+            step = "booktripplan"
+            let cf = confirmFields()
+            try await session.postActionNavigate("BookTripPlan.action", fields: cf, charset: true)
+
+            // 3. Best-effort: tick the EXTMPI terms once (user already agreed
+            //    in-app); if it doesn't take, they tap it on the visible page.
+            showPayment = true
+            step = "payment"
+            Task { [weak self] in await self?.autoAcceptTermsBestEffort() }
+
+            // 4. Wait for the engine's confirmation page (pageId containing CONF).
             let confirmation = try await session.awaitConfirmation(timeout: 900)
             confirmationCode = confirmation.business?["PAYMENT"]?["recLoc"]?.coercedString ?? summary?.recLoc
             showPayment = false
@@ -452,8 +517,68 @@ final class BookingViewModel {
         } catch {
             showPayment = false
             booking = false
-            bookingError = "Couldn't confirm the booking automatically. If you completed payment on the airline page, check your email for the e-ticket."
+            let page = try? await session.driver.readPage()
+            bookingError = "Stuck at '\(step)'.\nurl=\(session.driver.currentURL)\npage=\(page?.pageId ?? "?") engine=\(firstEngineError(page?.errors))"
         }
+    }
+
+    /// While the payment page is visible, try to tick + submit the EXTMPI terms
+    /// so the user doesn't have to. Harmless if the page differs — they can tap
+    /// it themselves on the visible page.
+    private func autoAcceptTermsBestEffort() async {
+        for _ in 0..<20 {
+            if session.driver.currentURL.contains("EXTMPI") {
+                let done = try? await session.driver.evaluateJSON(#"""
+                    const t = document.querySelector('#terms_agree');
+                    const b = document.querySelector('#form-submit');
+                    if (t && b) { t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); b.click(); return JSON.stringify({ done: true }); }
+                    return JSON.stringify({ done: false });
+                """#)
+                if done?["done"]?.bool == true { return }
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
+    private func confirmFields() -> [String: String] {
+        let payment = session.lastPage?.business?["PAYMENT"]
+        let urls = payment?["externalPaymentBean"]?["externalPaymentURLMap"]
+        func url(_ key: String) -> String { urls?[key]?.string ?? "" }
+        return [
+            "REC_LOC": payment?["recLoc"]?.coercedString ?? summary?.recLoc ?? "",
+            "PAYMENT_TYPE": "EXT",
+            "DELIVERY_TYPE": "ETCKT",
+            "ACTION": "BOOK",
+            "SERVICE_PRICING_MODE": "UPDATE_PRICE_BOOK",
+            "CALLING_PAGE": "PURC",
+            "PLTG_FROMPAGE": "purc",
+            "PLTG_FROM_PURC": "TRUE",
+            "DIRECT_RETRIEVE": "true",
+            "REGISTER_START_OVER": "false",
+            "HOTEL_HBP": "false",
+            "DO_NOT_APPLY_BOOKING_FEE": "false",
+            // The URL map keys are camelCase; the POST field names are the
+            // engine's UPPER_SNAKE names.
+            "MERCHANT_URL": url("merchantUrl"),
+            "CONFIRMATION_URL": url("confirmationUrl"),
+            "CANCELLATION_URL": url("cancellationUrl"),
+            "KEEPALIVESESSION_URL": url("keepAliveSessionUrl"),
+            "backToSearchUrl": url("backToSearchUrl"),
+        ]
+    }
+
+    /// First global error (code + message) from an engine errorList.
+    private func firstEngineError(_ errors: JSONValue?) -> String {
+        let globals = errors?["globalErrors"]
+        for bucket in ["E", "F"] {
+            if let first = globals?[bucket]?.array?.first {
+                let code = first["code"]?.coercedString ?? "?"
+                let message = (first["message"]?.string ?? "").replacingOccurrences(
+                    of: "<[^>]+>", with: "", options: .regularExpression)
+                return "\(code): \(message.prefix(140))"
+            }
+        }
+        return "none"
     }
 
     // Drive the home search form through its real widgets (Select2 selects fire
