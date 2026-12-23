@@ -1,46 +1,41 @@
-# Astro Starter Kit: Basics
+# Moldy
+
+A native iOS booking client for Maldivian (maldivian.aero).
+
+The airline has no public API — a booking crosses three sites and is gated by
+Cloudflare Turnstile and an engine browser-check. Moldy drives a **hidden
+`WKWebView`** through the real flow and renders **custom SwiftUI** on top. The
+WebView is only shown for a Turnstile tap and the BML card-payment page.
+
+## Layout
+
+```
+Moldy/
+  MoldyApp.swift          App entry
+  ContentView.swift       Root: hidden WebView + native UI
+  Engine/
+    WebViewDriver.swift    WKWebView primitives (load, readPage, waitForPage,
+                           fillAndSubmit, AjaxCall) + JSON walker
+    BookingSession.swift   Engine state (pageTicket, jsessionid, pageId) + steps
+  Shared/                  Models (Airport, FareOption, Traveller, …)
+  Support/                 DriverWebView, shared chrome
+  Features/                Search · Results · Passengers · Review · Confirmation
+docs/                      Reverse-engineered engine/payment flow (the spec)
+```
+
+## Flow
+
+`search → FPOW/FDCT → fare check (ALPI) → passenger details → review (PURC) →
+hold seats → BML payment → CONF`. The two irreversible steps (seat hold and
+payment) are gated behind an explicit confirmation.
+
+See `docs/` for the field tables and page map.
+
+## Build & run
 
 ```sh
-npm create astro@latest -- --template basics
+xcodebuild -project Moldy.xcodeproj -scheme Moldy \
+  -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
-
-## 🚀 Project Structure
-
-Inside of your Astro project, you'll see the following folders and files:
-
-```text
-/
-├── public/
-│   └── favicon.svg
-├── src
-│   ├── assets
-│   │   └── astro.svg
-│   ├── components
-│   │   └── Welcome.astro
-│   ├── layouts
-│   │   └── Layout.astro
-│   └── pages
-│       └── index.astro
-└── package.json
-```
-
-To learn more about the folder structure of an Astro project, refer to [our guide on project structure](https://docs.astro.build/en/basics/project-structure/).
-
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+Or open `Moldy.xcodeproj` in Xcode and run. iOS 17+.
