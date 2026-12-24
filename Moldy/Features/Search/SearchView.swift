@@ -21,11 +21,25 @@ struct SearchView: View {
             }
             .navigationTitle("Book a flight")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            Task { await vm.resetBrowser() }
+                        } label: {
+                            Label("Reset browser (clear cookies)", systemImage: "arrow.clockwise")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
+            }
             .navigationDestination(for: BookingViewModel.Route.self) { route in
                 switch route {
                 case .results: ResultsView(vm: vm)
                 case .passengers: PassengerDetailsView(vm: vm)
                 case .review: ReviewView(vm: vm)
+                case .payment: CardPaymentView(vm: vm)
                 case .confirmation: ConfirmationView(vm: vm)
                 }
             }
@@ -83,7 +97,7 @@ struct SearchView: View {
 
             Section {
                 Button {
-                    Task { await vm.search() }
+                    vm.startSearch()
                 } label: {
                     HStack {
                         Spacer()

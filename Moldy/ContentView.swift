@@ -23,12 +23,14 @@ struct ContentView: View {
                         title: vm.showPayment ? "Secure payment" : "Quick check",
                         message: vm.showPayment
                             ? "Confirm and pay by card on Maldivian's own page below. Don't close the app."
-                            : "Complete the check if shown, then tap the site's red Search button. Results appear here automatically."
+                            : LocalizedStringKey(vm.verifyHint.isEmpty
+                                ? "Complete the check below. Your results load automatically."
+                                : vm.verifyHint)
                     )
                     Spacer()
                     if !vm.showPayment {
-                        Button("Done") { vm.showVerification = false }
-                            .buttonStyle(.borderedProminent)
+                        Button("Cancel search") { vm.cancelSearch() }
+                            .buttonStyle(.bordered)
                             .padding(.bottom, 32)
                     }
                 }

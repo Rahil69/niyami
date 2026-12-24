@@ -146,10 +146,28 @@ final class BookingSession {
             let context = try? await driver.readEngineContext()
             requestParameters = context?.requestParameters
         }
+        // A post with an empty PAGE_TICKET is silently dropped by the engine (the
+        // next page comes back formless). SPA pages sometimes report their pageId
+        // before `pageData.pageTicket` lands in the DOM, so if the ticket is
+        // missing, re-read the page until it appears before posting.
+        if (pageTicket ?? "").isEmpty { await settleTicket() }
         var all = requestParameters ?? [:]
         all["PAGE_TICKET"] = pageTicket ?? ""
         for (key, value) in fields { all[key] = value }
         return all
+    }
+
+    /// Re-read the current engine page until it exposes a non-empty pageTicket
+    /// (or the timeout passes). Keeps the latest ticket/pageId recorded.
+    private func settleTicket(timeout: TimeInterval = 5) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let page = try? await driver.readPage() {
+                remember(page)
+                if !page.pageTicket.isEmpty { return }
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
     }
 
     // MARK: - Fare check (the AjaxCall step)

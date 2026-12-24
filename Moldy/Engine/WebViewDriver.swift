@@ -438,6 +438,18 @@ final class WebViewDriver {
         }
     }
 
+    /// Wipe every stored cookie and cache so the next load negotiates a fresh
+    /// Cloudflare clearance. A persisted `cf_clearance`/`__cf_bm` from a flagged
+    /// session makes the challenge "sticky" across launches; clearing it is the
+    /// one lever we have app-side when a device stays challenged.
+    func clearBrowsingData() async {
+        let store = webView.configuration.websiteDataStore
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        await withCheckedContinuation { cont in
+            store.removeData(ofTypes: types, modifiedSince: .distantPast) { cont.resume() }
+        }
+    }
+
     // MARK: JS bridge
 
     @discardableResult
