@@ -19,9 +19,12 @@ struct PassengerDetailsView: View {
                     }
                     TextField("First name", text: $traveller.firstName)
                         .textContentType(.givenName)
+                    hint("Use Latin letters.", show: !traveller.firstName.isEmpty && !traveller.firstNameValid)
                     TextField("Last name", text: $traveller.lastName)
                         .textContentType(.familyName)
+                    hint("Use Latin letters.", show: !traveller.lastName.isEmpty && !traveller.lastNameValid)
                     isoField("Nationality", text: $traveller.nationality)
+                    hint("2-letter country code, e.g. MV.", show: !traveller.nationality.isEmpty && !traveller.nationalityValid)
                     if traveller.needsBirthDate {
                         DatePicker("Date of birth", selection: $traveller.dateOfBirth,
                                    in: ...Date(), displayedComponents: .date)
@@ -36,7 +39,9 @@ struct PassengerDetailsView: View {
                     TextField("Document number", text: $traveller.docNumber)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
+                    hint("At least 4 letters or digits.", show: !traveller.docNumber.isEmpty && !traveller.docNumberValid)
                     isoField("Issuing country", text: $traveller.issuingCountry)
+                    hint("2-letter country code, e.g. MV.", show: !traveller.issuingCountry.isEmpty && !traveller.issuingCountryValid)
                     DatePicker("Expiry", selection: $traveller.expiry,
                                in: Date()..., displayedComponents: .date)
                 }
@@ -48,6 +53,7 @@ struct PassengerDetailsView: View {
                     .textContentType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                hint("Enter a valid email address.", show: !vm.contact.email.isEmpty && !vm.contact.emailValid)
                 HStack {
                     TextField("Code", text: $vm.contact.mobileDialCode)
                         .keyboardType(.numberPad)
@@ -56,6 +62,7 @@ struct PassengerDetailsView: View {
                     TextField("Mobile", text: $vm.contact.mobile)
                         .keyboardType(.phonePad)
                 }
+                hint("Enter a valid mobile number.", show: !vm.contact.mobile.isEmpty && !vm.contact.mobileValid)
             }
 
             Section {
@@ -78,14 +85,19 @@ struct PassengerDetailsView: View {
     }
 
     private var detailsComplete: Bool {
-        vm.travellers.allSatisfy {
-            !$0.firstName.isEmpty && !$0.lastName.isEmpty && !$0.docNumber.isEmpty
-        } && !vm.contact.email.isEmpty && !vm.contact.mobile.isEmpty
+        vm.travellers.allSatisfy(\.isValid) && vm.contact.isValid
     }
 
     private func isoField(_ title: LocalizedStringKey, text: Binding<String>) -> some View {
         TextField(title, text: text)
             .textInputAutocapitalization(.characters)
             .autocorrectionDisabled()
+    }
+
+    @ViewBuilder
+    private func hint(_ text: LocalizedStringKey, show: Bool) -> some View {
+        if show {
+            Text(text).font(.caption).foregroundStyle(.red)
+        }
     }
 }

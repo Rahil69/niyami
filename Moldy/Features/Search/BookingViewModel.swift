@@ -19,13 +19,15 @@ final class BookingViewModel {
     enum Phase: Equatable { case loading, ready, searching, error(String) }
 
     /// Native navigation steps past the search form.
-    enum Route: Hashable { case results, passengers, review, confirmation }
+    enum Route: Hashable { case results, passengers, review, payment, confirmation }
 
     private(set) var phase: Phase = .loading
     private(set) var origins: [Airport] = []
     private(set) var results: [FareOption] = []
     private(set) var lastPageId = ""
     var showVerification = false
+    /// Live readout of the Turnstile page while the check is shown.
+    private(set) var verifyHint = ""
     var path: [Route] = []
 
     // Form selections (bound to the search screen).
@@ -50,12 +52,31 @@ final class BookingViewModel {
     private(set) var confirmationCode: String?
     private var cabin = ""
 
+    // Native card payment (Option B). The card fields are bound to the card
+    // screen and held only in memory; they are RSA-encrypted before leaving the
+    // device by `BmlCardPayClient` and never logged or persisted.
+    private(set) var payPage: BmlCardPayClient.PayPage?
+    var cardNumber = ""
+    var cardExpiry = ""   // "MM/YY"
+    var cardCVV = ""
+    var cardName = ""
+    /// Non-nil presents the 3-D Secure channel picker (SMS / email / app).
+    var pendingChannels: [BmlCardPayClient.Channel]?
+    /// Presents the OTP entry sheet; `otpRetry` after a rejected code.
+    var showOTP = false
+    var otpRetry = false
+    var otpCode = ""
+    private var cardClient = BmlCardPayClient()
+    private var channelContinuation: CheckedContinuation<String?, Never>?
+    private var otpContinuation: CheckedContinuation<String?, Never>?
+
     /// Live engine state, shown in the search screen's diagnostics row.
     private(set) var debug = "—"
 
     /// The engine WebView is only revealed for a Turnstile tap or the BML page.
     var webViewVisible: Bool { showVerification || showPayment }
 
+    private var searchTask: Task<Void, Never>?
     private var airportByCode: [String: Airport] = [:]
     private var routes: [String: [String]] = [:]
 
@@ -104,6 +125,14 @@ final class BookingViewModel {
         }
     }
 
+    /// Clear all stored cookies/cache (the sticky Cloudflare clearance) and
+    /// reload. Use when the device stays Turnstile-challenged across launches.
+    func resetBrowser() async {
+        session.reset()
+        await session.driver.clearBrowsingData()
+        await bootstrap()
+    }
+
     /// The home page carries the whole network in one call:
     /// `ibe.init({CODE: ["Name (CODE)", "CC"], …}, {ORIGIN: "A,B,C", …})`.
     private func loadCatalog() async throws {
@@ -136,6 +165,22 @@ final class BookingViewModel {
 
     // MARK: - Search
 
+    /// Start a search as a cancellable task so the Cancel button can abort a
+    /// pending verification wait instead of leaving the spinner running.
+    func startSearch() {
+        searchTask?.cancel()
+        searchTask = Task { await search() }
+    }
+
+    /// Abort an in-flight search (e.g. the user backs out of the Turnstile
+    /// check) and return to the form.
+    func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        showVerification = false
+        phase = .ready
+    }
+
     func search() async {
         guard !originCode.isEmpty, !destinationCode.isEmpty else { return }
         phase = .searching
@@ -147,33 +192,75 @@ final class BookingViewModel {
         // we're back on the home page with the search form before driving it.
         await ensureSearchForm()
 
-        // Drive the search invisibly: with a trusted token present, set the
-        // fields and bare-submit, then wait for the flights page.
-        debug = "submitting…"
-        await attemptInvisibleSubmit()
-        debug += " · posted · waiting for engine…"
-        if let page = try? await session.driver.waitForPage(ids: ["FPOW", "FDCT"], timeout: 15) {
-            finishSearch(page)
-            return
-        }
+        // First try silently on the current page.
+        if let page = await attemptSilentSearch() { finishSearch(page); return }
+        if Task.isCancelled { phase = .ready; return }
 
-        // Invisible search didn't go through — usually Turnstile is challenging
-        // (no auto-token). Reveal the pre-filled form so the user can solve the
-        // check and tap the site's Search button; we detect FPOW and return to
-        // native results.
-        await ensureSearchForm()
+        // No silent token means a stale, flagged Cloudflare clearance cookie is
+        // being resent (the manual "Reset browser" fixes exactly this). So clear
+        // it, reload a fresh page, and try silently again — no browser shown.
+        debug += " · no token · resetting…"
+        await session.driver.clearBrowsingData()
+        await reloadSearchForm()
+        if let page = await attemptSilentSearch() { finishSearch(page); return }
+        if Task.isCancelled { phase = .ready; return }
+
+        // Still challenged after a fresh cookie — genuinely hard-blocked (device
+        // fingerprint / IP). Last resort: reveal the pre-filled form so the user
+        // can tap the site's Search button and solve a visible check.
+        await reloadSearchForm()
         await driveForm()
         showVerification = true
-        if let page = try? await session.driver.waitForPage(ids: ["FPOW", "FDCT"], timeout: 180) {
-            showVerification = false
-            finishSearch(page)
-            return
+        for _ in 0..<90 { // ~180s at 2s per tick
+            if let page = try? await session.driver.waitForPage(ids: ["FPOW", "FDCT"], timeout: 2) {
+                showVerification = false
+                finishSearch(page)
+                return
+            }
+            if Task.isCancelled { break }
+            await updateVerifyHint()
         }
         showVerification = false
+
+        // Manual cancel (the Cancel button cancels this task) — not an error.
+        if Task.isCancelled { phase = .ready; return }
 
         let reached = (try? await session.driver.readPage().pageId) ?? "?"
         phase = .ready
         bookingError = "Didn't reach flights (engine=\(reached)).\n\(debug)"
+    }
+
+    /// Drive the form, wait (browser hidden) for the managed Turnstile token to
+    /// appear on its own, then bare-submit and return the flights page — the
+    /// fully-silent path. Returns nil if no token appears or no flights page
+    /// loads, so the caller can reset and retry.
+    private func attemptSilentSearch() async -> EnginePage? {
+        let snapshot = await driveForm()
+        debug = "set dep=\(snapshot?["dep"]?.string ?? "?") arr=\(snapshot?["arr"]?.string ?? "?") date=\(snapshot?["date"]?.string ?? "?")"
+
+        verifyHint = "Checking…"
+        var gotToken = false
+        for _ in 0..<6 {
+            if Task.isCancelled { return nil }
+            if await tokenPresent() { gotToken = true; break }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        guard gotToken else { return nil }
+
+        debug += " · token=true · submitting…"
+        try? await session.driver.fillAndSubmit(fields: [:], formSelector: "#ibe-search")
+        return try? await session.driver.waitForPage(ids: ["FPOW", "FDCT"], timeout: 60)
+    }
+
+    /// Always reload the home page and wait for its search form + jQuery. Unlike
+    /// `ensureSearchForm`, this reloads even when a form is already present —
+    /// used after clearing cookies so Cloudflare re-negotiates fresh.
+    private func reloadSearchForm() async {
+        try? await session.driver.load(URL(string: "https://maldivian.aero/")!)
+        for _ in 0..<20 {
+            if await searchFormReady() { return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
     }
 
     private func searchFields() -> [String: String] {
@@ -227,27 +314,31 @@ final class BookingViewModel {
         ])
     }
 
-    private func attemptInvisibleSubmit() async {
-        let snapshot = await driveForm()
-        debug = "set dep=\(snapshot?["dep"]?.string ?? "?") arr=\(snapshot?["arr"]?.string ?? "?") date=\(snapshot?["date"]?.string ?? "?")"
-
-        // Click the site's Search button: it validates (now passing) and runs
-        // Turnstile. If the token isn't already present (real devices get one
-        // on load), this triggers it.
-        if !(await tokenPresent()) {
-            try? await session.driver.click("#ibe-search button[type=\"submit\"]")
-            for _ in 0..<8 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if await tokenPresent() { break }
-            }
+    /// Probe the revealed page: is a Turnstile widget present, did a token
+    /// appear, what URL are we on? Shown in the verification banner so a
+    /// "no checkbox" state is visible rather than a silent hang.
+    private func updateVerifyHint() async {
+        let js = #"""
+          const boxes = document.querySelectorAll(
+            'iframe[src*="challenges.cloudflare.com"], .cf-turnstile'
+          );
+          const tok = document.querySelector('[name="cf-turnstile-response"]');
+          return JSON.stringify({
+            host: location.host,
+            widget: boxes.length,
+            token: !!(tok && tok.value)
+          });
+        """#
+        guard let p = try? await session.driver.evaluateJSON(js) else { return }
+        let widget = p["widget"]?.int ?? 0
+        let token = p["token"]?.bool ?? false
+        if token {
+            verifyHint = "Check done — loading flights…"
+        } else if widget > 0 {
+            verifyHint = "Complete the check on the page — results load automatically."
+        } else {
+            verifyHint = "Tap the red Search button on the page below to start."
         }
-        let got = await tokenPresent()
-        debug += " · token=\(got)"
-        guard got else { return }
-
-        // All widgets are set and the token is in; bare-submit posts the correct
-        // Select2 values + token straight to the engine.
-        try? await session.driver.fillAndSubmit(fields: [:], formSelector: "#ibe-search")
     }
 
     private func tokenPresent() async -> Bool {
@@ -392,15 +483,37 @@ final class BookingViewModel {
             // Capture the live page so we can see whether these engine pages have
             // a submittable form at all (they may be SPAs needing an AjaxCall).
             let info = try? await session.driver.evaluateJSON(#"""
+                const cfg = window.pageDefinitionConfig || {};
+                const data = cfg.pageData || {};
+                const engineErrors = []
+                  .concat(data.errorList || [], data.errors || [], data.messageList || [])
+                  .map(e => (e && (e.message || e.errorMessage || e.text || e.code)) || String(e))
+                  .filter(Boolean);
+                const visible = Array.from(
+                  document.querySelectorAll('.error, .errorMessage, .error-message, [class*="error"], .alert, .validation-summary')
+                ).map(n => (n.innerText || '').trim()).filter(t => t && t.length < 200);
                 return JSON.stringify({
-                  pageId: (window.pageDefinitionConfig && window.pageDefinitionConfig.pageId) || '?',
+                  pageId: cfg.pageId || '?',
                   forms: document.forms.length,
                   action: document.forms.length ? String(document.forms[0].action) : 'none',
-                  names: Array.from(document.forms).map(f => f.getAttribute('name') || f.id || '?').join(',')
+                  names: Array.from(document.forms).map(f => f.getAttribute('name') || f.id || '?').join(','),
+                  engineErrors: engineErrors.slice(0, 6).join(' | '),
+                  visibleErrors: Array.from(new Set(visible)).slice(0, 6).join(' | '),
+                  url: location.href,
+                  title: document.title,
+                  body: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 240)
                 });
             """#)
             booking = false
-            bookingError = "Step '\(step)' failed (\(error.localizedDescription))\npage=\(info?["pageId"]?.string ?? "?") forms=\(info?["forms"]?.int ?? -1)\naction=\(info?["action"]?.string ?? "?")\nnames=\(info?["names"]?.string ?? "?")"
+            let engineErrors = info?["engineErrors"]?.string ?? ""
+            let visibleErrors = info?["visibleErrors"]?.string ?? ""
+            var message = "Step '\(step)' failed (\(error.localizedDescription))\npage=\(info?["pageId"]?.string ?? "?") forms=\(info?["forms"]?.int ?? -1)\naction=\(info?["action"]?.string ?? "?")\nnames=\(info?["names"]?.string ?? "?")"
+            if let url = info?["url"]?.string, !url.isEmpty { message += "\nurl: \(url)" }
+            if let title = info?["title"]?.string, !title.isEmpty { message += "\ntitle: \(title)" }
+            if let body = info?["body"]?.string, !body.isEmpty { message += "\nbody: \(body)" }
+            if !engineErrors.isEmpty { message += "\nengine: \(engineErrors)" }
+            if !visibleErrors.isEmpty { message += "\npage says: \(visibleErrors)" }
+            bookingError = message
         }
     }
 
@@ -478,13 +591,15 @@ final class BookingViewModel {
     /// site's own confirm → card → pay flow, then detect the confirmation page
     /// (a pageId containing CONF). Our code never posts BookTripPlan itself —
     /// that broke the external-payment setup (engine error 4685-1004).
+    /// Entry from Review. Holds the seats (→ PURC), then tries the native card
+    /// flow (Option B); if the BML link isn't ready, Cloudflare blocks it, or the
+    /// merchant doesn't take cards, falls back to the airline's web pages
+    /// (Option A). Nothing charges until the user enters a card and taps Pay.
     func payOnSite() async {
         booking = true
         bookingError = nil
-        let bml = "transaction.merchants.bankofmaldives.com.mv"
-        var step = "skip"
         do {
-            // 1. Skip special requests → PURC review. SEATS ARE HELD FROM HERE.
+            // Skip special requests → PURC review. SEATS ARE HELD FROM HERE.
             try await session.postAction(
                 "AddDynamicCatalogSelectionToTripPlan.action",
                 fields: ["TRANSACTION_ID": "RequestAdditionalInformation",
@@ -493,22 +608,55 @@ final class BookingViewModel {
                 charset: true,
                 expect: ["PURC"]
             )
-            // 2. BookTripPlan → auto-submits to maldivian.aero/EXTMPI/payment.action.
-            //    Reveal the WebView here: the EXTMPI terms page and the BML card
-            //    page are Cloudflare-protected and bounce a hidden WebView, so
-            //    they must load visibly. The user ticks terms + pays on the
-            //    airline's own pages, then the engine lands on CONF.
-            step = "booktripplan"
+        } catch {
+            booking = false
+            bookingError = "Couldn't hold the seats for payment. Try again."
+            return
+        }
+
+        // Native card first: find the BML merchant transaction and load its page.
+        cardClient = BmlCardPayClient()
+        if let id = merchantTransactionId() {
+            switch await cardClient.fetchPayPage(transactionId: id) {
+            case .ready(let page) where page.supportsCard && !page.isPaid:
+                payPage = page
+                resetCardFields()
+                booking = false
+                path.append(.payment)      // native card screen — no browser
+                return
+            case .blocked:
+                break                       // Cloudflare — fall through to Option A
+            default:
+                break                       // link not ready / card not offered
+            }
+        }
+
+        // Option A fallback: the airline's own web pages.
+        await payOnSiteWebFallback()
+    }
+
+    /// Option A: hand off to the airline's own review + payment web pages, shown
+    /// in the WebView. Used when the native card flow can't run.
+    private func payOnSiteWebFallback() async {
+        booking = true
+        bookingError = nil
+        var step = "booktripplan"
+        do {
+            // BookTripPlan → auto-submits to maldivian.aero/EXTMPI/payment.action.
+            // Reveal the WebView here: the EXTMPI terms page and the BML card page
+            // are Cloudflare-protected and bounce a hidden WebView, so they must
+            // load visibly. The user ticks terms + pays on the airline's own
+            // pages, then the engine lands on CONF.
             let cf = confirmFields()
             try await session.postActionNavigate("BookTripPlan.action", fields: cf, charset: true)
 
-            // 3. Best-effort: tick the EXTMPI terms once (user already agreed
-            //    in-app); if it doesn't take, they tap it on the visible page.
+            // Best-effort: tick the EXTMPI terms once (user already agreed
+            // in-app); if it doesn't take, they tap it on the visible page.
             showPayment = true
             step = "payment"
             Task { [weak self] in await self?.autoAcceptTermsBestEffort() }
 
-            // 4. Wait for the engine's confirmation page (pageId containing CONF).
+            // Wait for the engine's confirmation page (pageId containing CONF).
             let confirmation = try await session.awaitConfirmation(timeout: 900)
             confirmationCode = confirmation.business?["PAYMENT"]?["recLoc"]?.coercedString ?? summary?.recLoc
             showPayment = false
@@ -520,6 +668,91 @@ final class BookingViewModel {
             let page = try? await session.driver.readPage()
             bookingError = "Stuck at '\(step)'.\nurl=\(session.driver.currentURL)\npage=\(page?.pageId ?? "?") engine=\(firstEngineError(page?.errors))"
         }
+    }
+
+    // MARK: - Native card payment (Option B)
+
+    /// The BML merchant transaction id from the PURC page's external-payment map,
+    /// if present (a 24-hex id inside `merchantUrl`).
+    private func merchantTransactionId() -> String? {
+        let map = session.lastPage?.business?["PAYMENT"]?["externalPaymentBean"]?["externalPaymentURLMap"]
+        guard let merchant = map?["merchantUrl"]?.string, !merchant.isEmpty else { return nil }
+        return BmlCardPayClient.transactionId(from: merchant)
+    }
+
+    private func resetCardFields() {
+        cardNumber = ""; cardExpiry = ""; cardCVV = ""; cardName = ""; otpCode = ""
+    }
+
+    private func buildCard() -> BmlCardPayClient.Card? {
+        let pan = cardNumber.filter(\.isNumber)
+        let exp = cardExpiry.filter(\.isNumber)      // MMYY
+        let cvv = cardCVV.filter(\.isNumber)
+        let name = cardName.trimmingCharacters(in: .whitespaces)
+        guard pan.count >= 12, exp.count == 4, cvv.count >= 3, !name.isEmpty else { return nil }
+        return BmlCardPayClient.Card(
+            pan: pan,
+            expiryMonth: String(exp.prefix(2)),
+            expiryYear: String(exp.suffix(2)),
+            cvv: cvv,
+            holderName: name
+        )
+    }
+
+    var cardFormValid: Bool { buildCard() != nil }
+
+    /// Run the native card payment. On success, drives the engine to its
+    /// confirmation; on a Cloudflare wall, falls back to the web pages.
+    func payByCard() async {
+        guard let page = payPage else { return }
+        guard let card = buildCard() else { bookingError = "Check the card details and try again."; return }
+        booking = true
+        bookingError = nil
+        let result = await cardClient.pay(page: page, card: card, delegate: self)
+        booking = false
+        switch result {
+        case .success:
+            await finalizeAfterCardPayment()
+        case .cloudflareBlocked:
+            // The native path hit a Cloudflare challenge — use the web portal.
+            path.removeAll { $0 == .payment }
+            await payOnSiteWebFallback()
+        case .failure(let message):
+            bookingError = message
+        case .cancelled:
+            break
+        }
+    }
+
+    /// After BML confirms the card payment, load the engine's confirmation URL in
+    /// the (session-holding) WebView so the booking is finalised, then show the
+    /// native confirmation. The payment already succeeded, so we surface the
+    /// booking reference even if the engine's CONF page is slow to appear.
+    private func finalizeAfterCardPayment() async {
+        let map = session.lastPage?.business?["PAYMENT"]?["externalPaymentBean"]?["externalPaymentURLMap"]
+        if let confirmURL = map?["confirmationUrl"]?.string, let url = URL(string: confirmURL) {
+            try? await session.driver.load(url)
+            if let conf = try? await session.driver.waitForPage(where: { $0.contains("CONF") }, timeout: 60, label: "*CONF*") {
+                session.remember(conf)
+                confirmationCode = conf.business?["PAYMENT"]?["recLoc"]?.coercedString ?? summary?.recLoc
+            }
+        }
+        if confirmationCode == nil { confirmationCode = payPage?.transactionId ?? summary?.recLoc }
+        path.append(.confirmation)
+    }
+
+    /// Resolve the channel picker from the UI.
+    func submitChannel(_ value: String?) {
+        pendingChannels = nil
+        channelContinuation?.resume(returning: value)
+        channelContinuation = nil
+    }
+
+    /// Resolve the OTP sheet from the UI.
+    func submitOTP(_ code: String?) {
+        showOTP = false
+        otpContinuation?.resume(returning: code)
+        otpContinuation = nil
     }
 
     /// While the payment page is visible, try to tick + submit the EXTMPI terms
@@ -646,4 +879,26 @@ final class BookingViewModel {
         return JSON.stringify({ airports: JSON.parse(a.text), routes: JSON.parse(b.text) });
       } catch (e) { return null; }
     """#
+}
+
+// MARK: - 3-D Secure interaction (BmlThreeDSDelegate)
+
+extension BookingViewModel: BmlThreeDSDelegate {
+    /// Present the channel picker and suspend until the user chooses (or cancels).
+    func chooseChannel(_ options: [BmlCardPayClient.Channel]) async -> String? {
+        await withCheckedContinuation { continuation in
+            channelContinuation = continuation
+            pendingChannels = options
+        }
+    }
+
+    /// Present the OTP sheet and suspend until the user submits (or cancels).
+    func enterOTP(retry: Bool) async -> String? {
+        await withCheckedContinuation { continuation in
+            otpContinuation = continuation
+            otpRetry = retry
+            otpCode = ""
+            showOTP = true
+        }
+    }
 }
