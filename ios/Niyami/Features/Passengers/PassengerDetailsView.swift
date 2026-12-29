@@ -9,11 +9,13 @@ import SwiftUI
 
 struct PassengerDetailsView: View {
     @Bindable var vm: BookingViewModel
+    @Bindable private var store = PassengerStore.shared
+    @State private var showManage = false
 
     var body: some View {
         Form {
             ForEach($vm.travellers) { $traveller in
-                Section(traveller.label) {
+                Section {
                     Picker("Title", selection: $traveller.title) {
                         ForEach(TravellerInput.titles, id: \.self) { Text($0).tag($0) }
                     }
@@ -44,6 +46,12 @@ struct PassengerDetailsView: View {
                     hint("2-letter country code, e.g. MV.", show: !traveller.issuingCountry.isEmpty && !traveller.issuingCountryValid)
                     DatePicker("Expiry", selection: $traveller.expiry,
                                in: Date()..., displayedComponents: .date)
+                } header: {
+                    HStack {
+                        Text(traveller.label)
+                        Spacer()
+                        savedMenu(for: traveller)
+                    }
                 }
             }
 
@@ -78,6 +86,7 @@ struct PassengerDetailsView: View {
         }
         .navigationTitle("Passengers")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showManage) { ManagePassengersView(store: store) }
         .overlay { if vm.booking { BusyOverlay(text: "Saving details…") } }
         .alert("Error", isPresented: .constant(vm.bookingError != nil)) {
             Button("OK") { vm.clearBookingError() }
@@ -86,6 +95,37 @@ struct PassengerDetailsView: View {
 
     private var detailsComplete: Bool {
         vm.travellers.allSatisfy(\.isValid) && vm.contact.isValid
+    }
+
+    /// Per-traveller menu: pick a saved passenger to autofill, save the current
+    /// details, or open the manage sheet.
+    @ViewBuilder
+    private func savedMenu(for traveller: TravellerInput) -> some View {
+        Menu {
+            if !store.passengers.isEmpty {
+                Section("Use saved") {
+                    ForEach(store.passengers) { p in
+                        Button(p.displayName) {
+                            vm.applySaved(p, toTravellerID: traveller.engineId)
+                        }
+                    }
+                }
+            }
+            Button {
+                store.add(SavedPassenger(from: traveller))
+            } label: {
+                Label("Save these details", systemImage: "square.and.arrow.down")
+            }
+            .disabled(traveller.firstName.isEmpty && traveller.lastName.isEmpty)
+            Button {
+                showManage = true
+            } label: {
+                Label("Manage saved…", systemImage: "person.2")
+            }
+        } label: {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .imageScale(.large)
+        }
     }
 
     private func isoField(_ title: LocalizedStringKey, text: Binding<String>) -> some View {
