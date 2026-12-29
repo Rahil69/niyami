@@ -323,7 +323,7 @@ final class BookingSession {
 
         guard let ua = await driver.userAgent() else { throw WebViewDriverError.unexpectedJSResult }
         let client = NativeEngineProbe(userAgent: ua, cookies: await driver.engineCookies())
-        let raw = await client.postRaw(url, fields: fields)
+        let raw = await client.postRaw(url, fields: fields, asXHR: true)
 
         // Only a JSON body is a real reply; HTML means a stale session or a block.
         guard raw.error == nil,
@@ -365,7 +365,7 @@ final class BookingSession {
             throw WebViewDriverError.pageTimeout(
                 allowed: ids.joined(separator: "/"),
                 timeoutMs: Int(timeout * 1000),
-                diagnostic: "native post \(action) status=\(raw.status): \(String(raw.body.prefix(200)))"
+                diagnostic: "post \(action) status=\(raw.status) \(raw.error ?? "") ctype=\(raw.contentType) \(raw.bytes)B: \(String(raw.body.prefix(400)))"
             )
         }
         remember(page)

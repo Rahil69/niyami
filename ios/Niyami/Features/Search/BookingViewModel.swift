@@ -678,7 +678,13 @@ final class BookingViewModel {
             booking = false
             let engineErrors = info?["engineErrors"]?.string ?? ""
             let visibleErrors = info?["visibleErrors"]?.string ?? ""
-            var message = "Step '\(step)' failed (\(error.localizedDescription))\npage=\(info?["pageId"]?.string ?? "?") forms=\(info?["forms"]?.int ?? -1)\naction=\(info?["action"]?.string ?? "?")\nnames=\(info?["names"]?.string ?? "?")"
+            // For a native (URLSession) step the WebView is stale, so the useful
+            // detail is the diagnostic carried on the thrown error itself.
+            var nativeDiag = ""
+            if case let WebViewDriverError.pageTimeout(_, _, diagnostic) = error { nativeDiag = diagnostic }
+            var message = "Step '\(step)' failed (\(error.localizedDescription))"
+            if !nativeDiag.isEmpty { message += "\nnative: \(nativeDiag)" }
+            message += "\npage=\(info?["pageId"]?.string ?? "?") forms=\(info?["forms"]?.int ?? -1)\naction=\(info?["action"]?.string ?? "?")\nnames=\(info?["names"]?.string ?? "?")"
             if let url = info?["url"]?.string, !url.isEmpty { message += "\nurl: \(url)" }
             if let title = info?["title"]?.string, !title.isEmpty { message += "\ntitle: \(title)" }
             if let body = info?["body"]?.string, !body.isEmpty { message += "\nbody: \(body)" }
