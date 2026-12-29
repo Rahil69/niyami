@@ -23,6 +23,8 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
 val Ink = Color(0xff16161f)
+val Faint = Color(0xffb4b9c4)
+val LineColor = Color(0xffe3e6ec)
 val Dim = Color(0xff868c98)
 val Accent = Color(0xff4b57d6)
 val Wash = Color(0xffeceefb)
@@ -78,7 +80,7 @@ fun Action(text: String, enabled: Boolean = true, click: () -> Unit) {
         enabled,
         shape = RoundedCornerShape(18.dp),
     ) {
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -88,8 +90,12 @@ fun Line(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-fun Section(text: String) = Line {
-    Title(text, 21)
+fun Section(text: String, size: Int = 20) = Line {
+    Text(
+        text,
+        fontSize = size.sp,
+        fontWeight = if (size == 22) FontWeight.SemiBold else FontWeight.Bold,
+    )
     Text("See all", color = Accent, fontSize = 13.sp)
 }
 
