@@ -125,10 +125,11 @@ struct NativeEngineProbe {
         do {
             let (data, resp) = try await session.data(for: req)
             let http = resp as? HTTPURLResponse
+            let ctype = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
             return Raw(
                 status: http?.statusCode ?? -1,
-                contentType: http?.value(forHTTPHeaderField: "Content-Type") ?? "",
-                body: String(data: data, encoding: .utf8) ?? "",
+                contentType: ctype,
+                body: Self.decode(data, contentType: ctype),
                 bytes: data.count,
                 error: nil
             )
@@ -136,6 +137,19 @@ struct NativeEngineProbe {
             return Raw(status: -1, contentType: "", body: "", bytes: 0,
                        error: "error: \(error.localizedDescription)")
         }
+    }
+
+    /// Decode the body using the response charset. The engine serves
+    /// `iso-8859-1`, whose high bytes aren't valid UTF-8, so decoding as UTF-8
+    /// would fail and drop the whole page. Latin-1 maps every byte, so it's a
+    /// safe fallback.
+    private static func decode(_ data: Data, contentType: String) -> String {
+        let ct = contentType.lowercased()
+        if ct.contains("iso-8859-1") || ct.contains("latin1") || ct.contains("windows-1252") {
+            return String(data: data, encoding: .isoLatin1) ?? ""
+        }
+        return String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .isoLatin1) ?? ""
     }
 
     private static func formEncode(_ s: String) -> String {
