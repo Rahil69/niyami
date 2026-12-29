@@ -6,7 +6,11 @@ shown only for a Turnstile tap and the BML payment page.
 
 ## Build & run
 
+The iOS app lives under `ios/`. Run the build from there (or point
+`-project` at `ios/Niyami.xcodeproj`):
+
 ```sh
+cd ios
 xcodebuild -project Niyami.xcodeproj -scheme Niyami \
   -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
@@ -15,7 +19,7 @@ xcodebuild -project Niyami.xcodeproj -scheme Niyami \
 Install/launch on a booted simulator:
 
 ```sh
-xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/Niyami.app
+xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/Niyami.app
 xcrun simctl launch booted me.yazak.niyami
 ```
 

@@ -10,16 +10,19 @@ WebView is only shown for a Turnstile tap and the BML card-payment page.
 ## Layout
 
 ```
-Niyami/
-  NiyamiApp.swift          App entry
-  ContentView.swift       Root: hidden WebView + native UI
-  Engine/
-    WebViewDriver.swift    WKWebView primitives (load, readPage, waitForPage,
+ios/                       Native iOS app (SwiftUI)
+  Niyami.xcodeproj
+  Niyami/
+    NiyamiApp.swift        App entry
+    ContentView.swift      Root: hidden WebView + native UI
+    Engine/
+      WebViewDriver.swift  WKWebView primitives (load, readPage, waitForPage,
                            fillAndSubmit, AjaxCall) + JSON walker
-    BookingSession.swift   Engine state (pageTicket, jsessionid, pageId) + steps
-  Shared/                  Models (Airport, FareOption, Traveller, …)
-  Support/                 DriverWebView, shared chrome
-  Features/                Search · Results · Passengers · Review · Confirmation
+      BookingSession.swift Engine state (pageTicket, jsessionid, pageId) + steps
+    Shared/                Models (Airport, FareOption, Traveller, …)
+    Support/               DriverWebView, shared chrome
+    Features/              Search · Results · Passengers · Review · Confirmation
+android/                   Native Android app (planned)
 docs/                      Reverse-engineered engine/payment flow (the spec)
 ```
 
@@ -34,8 +37,8 @@ See `docs/` for the field tables and page map.
 ## Build & run
 
 ```sh
-xcodebuild -project Niyami.xcodeproj -scheme Niyami \
+xcodebuild -project ios/Niyami.xcodeproj -scheme Niyami \
   -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-Or open `Niyami.xcodeproj` in Xcode and run. iOS 17+.
+Or open `ios/Niyami.xcodeproj` in Xcode and run. iOS 17+.
