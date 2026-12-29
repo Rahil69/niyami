@@ -529,7 +529,11 @@ final class BookingViewModel {
                 amount: amount,
                 currency: reco["recoAmount"]?["currency"]?["code"]?.string ?? fallbackCurrency,
                 routeLabel: label,
-                seatsLeft: outbound?["numberOfSeatsLeft"]?.int
+                seatsLeft: outbound?["numberOfSeatsLeft"]?.int,
+                origin: originCode,
+                destination: destinationCode,
+                cityFrom: airportByCode[originCode]?.name ?? originCode,
+                cityTo: airportByCode[destinationCode]?.name ?? destinationCode
             )
         }
         return options.sorted { $0.amount < $1.amount }
