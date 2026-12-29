@@ -6,9 +6,10 @@
 //
 
 import SwiftUI
+import UIKit
 
-/// The Niyami hub — a warm, editorial travel home. A greeting, a search, the
-/// ways to travel, and a few islands to get you dreaming.
+/// The Niyami hub — a warm, editorial travel home. A search, the ways to
+/// travel (each provider's own brand), and a few islands to get you dreaming.
 struct ServicesHomeView: View {
     @State private var showFlights = false
 
@@ -16,16 +17,20 @@ struct ServicesHomeView: View {
         ZStack(alignment: .bottom) {
             SeaBackground()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    greeting
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    topBar
+                    Text("Where to in the Maldives?")
+                        .font(.niyamiDisplay)
+                        .foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                     SearchPill { showFlights = true }
                     ServiceGrid { showFlights = true }
                     popularIslands
                 }
                 .padding(.horizontal, Theme.Metric.gutter)
                 .padding(.top, 8)
-                .padding(.bottom, 110)   // clear the tab bar
+                .padding(.bottom, 110)
             }
 
             TabBar()
@@ -35,29 +40,19 @@ struct ServicesHomeView: View {
         }
     }
 
-    // MARK: - Greeting
-
-    private var greeting: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(greetingText)
-                    .font(.niyamiCaption)
-                    .foregroundStyle(Theme.inkDim)
-                Text("Where to in the Maldives?")
-                    .font(.niyamiDisplay)
-                    .foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private var topBar: some View {
+        HStack {
+            Text("niyami")
+                .font(.niyamiWordmark)
+                .foregroundStyle(Theme.ink)
             Spacer()
             Circle()
                 .fill(Theme.surface)
-                .frame(width: 44, height: 44)
-                .overlay(Image(systemName: "bell").font(.system(size: 17)).foregroundStyle(Theme.ink))
+                .frame(width: 42, height: 42)
+                .overlay(Image(systemName: "bell").font(.system(size: 16)).foregroundStyle(Theme.ink))
                 .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
         }
     }
-
-    // MARK: - Popular islands
 
     private var popularIslands: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -79,15 +74,6 @@ struct ServicesHomeView: View {
                 }
             }
             .scrollClipDisabled()
-        }
-    }
-
-    private var greetingText: String {
-        switch Calendar.current.component(.hour, from: .now) {
-        case 5..<12: return "Good morning"
-        case 12..<17: return "Good afternoon"
-        case 17..<22: return "Good evening"
-        default: return "Travelling late"
         }
     }
 }
@@ -146,6 +132,26 @@ private struct ServiceGrid: View {
     }
 }
 
+/// A circular brand logo — the real asset if present, else a brand monogram.
+private struct BrandLogo: View {
+    let service: TravelService
+    var size: CGFloat = 54
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Theme.surface)
+            if let ui = UIImage(named: service.logo) {
+                Image(uiImage: ui).resizable().scaledToFit().padding(size * 0.24)
+            } else {
+                Text(service.monogram)
+                    .font(.system(size: size * (service.monogram.count > 2 ? 0.26 : 0.36), weight: .heavy))
+                    .foregroundStyle(service.brand)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 private struct ServiceTile: View {
     let service: TravelService
     let tap: () -> Void
@@ -155,14 +161,7 @@ private struct ServiceTile: View {
         Button(action: tap) {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
-                    Circle()
-                        .fill(Theme.surface)
-                        .frame(width: 54, height: 54)
-                        .overlay(
-                            Image(systemName: service.systemImage)
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(live ? Theme.ink : Theme.inkFaint)
-                        )
+                    BrandLogo(service: service)
                     if live {
                         Circle().fill(Theme.coral).frame(width: 10, height: 10)
                             .overlay(Circle().strokeBorder(Theme.lavender, lineWidth: 2))
@@ -174,7 +173,7 @@ private struct ServiceTile: View {
                     .foregroundStyle(live ? Theme.ink : Theme.inkDim)
             }
             .frame(maxWidth: .infinity)
-            .opacity(live ? 1 : 0.7)
+            .opacity(live ? 1 : 0.8)
         }
         .buttonStyle(.plain)
         .disabled(!live)
@@ -194,7 +193,7 @@ private struct MoreTile: View {
                 .foregroundStyle(Theme.inkDim)
         }
         .frame(maxWidth: .infinity)
-        .opacity(0.7)
+        .opacity(0.8)
     }
 }
 
@@ -207,7 +206,6 @@ private struct DestinationCard: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
-                // Placeholder "photo": a lagoon gradient with a soft horizon.
                 ZStack(alignment: .topLeading) {
                     LinearGradient(colors: island.palette, startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: "sun.max.fill")
@@ -293,11 +291,11 @@ struct Island: Identifiable {
 
     static let popular: [Island] = [
         Island(name: "Addu · Gan", region: "Seenu Atoll", price: "1,290", rating: "4.8",
-               flight: "1h 30m", palette: [Color(hex: 0x6FD0E0), Color(hex: 0xBfE9DD)]),
+               flight: "1h 30m", palette: [Color(hex: 0x6FD0E0), Color(hex: 0xBFE9DD)]),
         Island(name: "Hanimaadhoo", region: "Haa Dhaalu", price: "1,150", rating: "4.7",
                flight: "1h 10m", palette: [Color(hex: 0x7EC8C0), Color(hex: 0xE7E3C9)]),
         Island(name: "Fuvahmulah", region: "Gnaviyani", price: "1,420", rating: "4.9",
-               flight: "1h 25m", palette: [Color(hex: 0x5FB9D6), Color(hex: 0xCfE9D2)]),
+               flight: "1h 25m", palette: [Color(hex: 0x5FB9D6), Color(hex: 0xCFE9D2)]),
         Island(name: "Dharavandhoo", region: "Baa Atoll", price: "990", rating: "4.8",
                flight: "25m", palette: [Color(hex: 0x86D2C4), Color(hex: 0xF0E4C4)]),
     ]
