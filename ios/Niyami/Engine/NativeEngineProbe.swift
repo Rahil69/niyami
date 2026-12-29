@@ -52,10 +52,44 @@ struct NativeEngineProbe {
         return await send(urlString, method: "POST", body: body)
     }
 
+    /// Raw reply from one request: status, content-type, full body, byte count.
+    struct Raw {
+        let status: Int
+        let contentType: String
+        let body: String
+        let bytes: Int
+        let error: String?
+    }
+
+    /// POST urlencoded form fields and return the full, untruncated body — for
+    /// callers that parse the engine JSON (e.g. the native fare check), not just
+    /// classify it.
+    func postRaw(_ urlString: String, fields: [String: String]) async -> Raw {
+        let body = fields
+            .map { "\(Self.formEncode($0.key))=\(Self.formEncode($0.value))" }
+            .joined(separator: "&")
+        return await perform(urlString, method: "POST", body: body)
+    }
+
     private func send(_ urlString: String, method: String, body: String?) async -> Result {
+        let raw = await perform(urlString, method: method, body: body)
+        if let error = raw.error {
+            return Result(url: urlString, status: raw.status, kind: .other,
+                          contentType: "", bytes: 0, snippet: error)
+        }
+        return Result(
+            url: urlString,
+            status: raw.status,
+            kind: Self.classify(status: raw.status, body: raw.body),
+            contentType: raw.contentType,
+            bytes: raw.bytes,
+            snippet: String(raw.body.replacingOccurrences(of: "\n", with: " ").prefix(200))
+        )
+    }
+
+    private func perform(_ urlString: String, method: String, body: String?) async -> Raw {
         guard let url = URL(string: urlString), let host = url.host else {
-            return Result(url: urlString, status: -1, kind: .other,
-                          contentType: "", bytes: 0, snippet: "bad url")
+            return Raw(status: -1, contentType: "", body: "", bytes: 0, error: "bad url")
         }
 
         // Dedicated session: we set the Cookie header ourselves so the replay is
@@ -87,20 +121,16 @@ struct NativeEngineProbe {
         do {
             let (data, resp) = try await session.data(for: req)
             let http = resp as? HTTPURLResponse
-            let status = http?.statusCode ?? -1
-            let ctype = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
-            let full = String(data: data.prefix(8000), encoding: .utf8) ?? ""
-            return Result(
-                url: urlString,
-                status: status,
-                kind: Self.classify(status: status, body: full),
-                contentType: ctype,
+            return Raw(
+                status: http?.statusCode ?? -1,
+                contentType: http?.value(forHTTPHeaderField: "Content-Type") ?? "",
+                body: String(data: data, encoding: .utf8) ?? "",
                 bytes: data.count,
-                snippet: String(full.replacingOccurrences(of: "\n", with: " ").prefix(200))
+                error: nil
             )
         } catch {
-            return Result(url: urlString, status: -1, kind: .other,
-                          contentType: "", bytes: 0, snippet: "error: \(error.localizedDescription)")
+            return Raw(status: -1, contentType: "", body: "", bytes: 0,
+                       error: "error: \(error.localizedDescription)")
         }
     }
 
