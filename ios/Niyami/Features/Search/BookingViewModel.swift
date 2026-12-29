@@ -268,9 +268,9 @@ final class BookingViewModel {
     static let nativeExperimentEnabled = true
 
     /// When on, engine steps that have a native (URLSession) path use it instead
-    /// of the WebView. Off by default so the working path is untouched; toggled
-    /// from the ⋯ menu. Stage 1 wires the fare check.
-    var useNativeEngine = false
+    /// of the WebView — now the default path (fare check + passenger chain). The
+    /// ⋯ menu toggle can switch back to the WebView as a fallback.
+    var useNativeEngine = true
 
     /// Replay the WebView's Cloudflare clearance from `URLSession` against a few
     /// engine URLs and report whether Cloudflare lets it through or re-challenges.
