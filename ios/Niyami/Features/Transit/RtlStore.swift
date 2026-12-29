@@ -43,6 +43,8 @@ final class RtlStore {
     func line(_ id: String) async throws -> LineDetail { try await transport.line(id) }
     func liveLine(_ id: String) async throws -> LiveLine { try await transport.liveLine(id) }
     func stop(_ id: String) async throws -> StopBoard { try await transport.stop(id) }
+    func tickets(_ id: String) async throws -> Tickets { try await transport.tickets(id) }
+    func buy(_ order: TicketOrder) async throws -> PlacedOrder { try await transport.buy(order) }
 }
 
 extension Color {

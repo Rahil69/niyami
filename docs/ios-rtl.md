@@ -98,8 +98,12 @@ shared Bank of Maldives card client (`BmlCardPayClient`, already on iOS).
       the road-shape path, every stop and **live bus positions** (auto-refresh
       every 5 s) with a timetable list. `RtlStopView` is the stop board: each
       calling route with its departures.
-- [ ] **3b — Bus tickets.** `tickets`/`buy` (`/v1/bus/productdetails`,
-      `/v2/bus/bookticket`, `/v2/bus/payment`) → BML card payment.
+- [x] **3b — Bus tickets (native payment).** `tickets`/`buy`
+      (`/v1/bus/productdetails`, `/v2/bus/bookticket`, `/v2/bus/payment`).
+      `RtlTicketView` + `RtlCheckoutModel`: pick a ticket, place a **real** order
+      behind an explicit confirmation, then pay by card **natively through the
+      same `BmlCardPayClient`** the Maldivian flight uses (no webview; 3-D Secure
+      OTP in a sheet). RTL emails the ticket + QR to the buyer.
 - [ ] **4 — Ferry.** `ferrySchedules`/`liveFerries`/`track`, plus
       `FerryBooking`: journeys, seat selection, hold, passenger check, pay.
 - [ ] **5 — Wallet.** Saved RTL tickets with QR codes, alongside flight tickets.
