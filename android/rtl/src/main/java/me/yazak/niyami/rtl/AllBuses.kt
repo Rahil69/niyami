@@ -59,10 +59,10 @@ data class MapVehicle(
  * The buses of every route that is in view, for when no route is open.
  *
  * RTL only answers for one route at a time, so this leaves out what can't be seen, and
- * does nothing while [on] is false or the app is in the background.
+ * does nothing while [on] is false, the map is [covered] or the app is in the background.
  */
 @Composable
-fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: Bounds?, on: Boolean): List<MapVehicle> {
+fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: Bounds?, on: Boolean, covered: Boolean): List<MapVehicle> {
     class Known(val asked: Long, val answered: Long?, val vehicles: List<Vehicle>)
 
     val areas = remember(lines) {
@@ -76,8 +76,8 @@ fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: Bounds?, on: Bool
     val roads = remember { mutableStateMapOf<String, List<LngLat>>() }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(on, inView, lifecycle) {
-        if (!on || inView.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(on, covered, inView, lifecycle) {
+        if (!on || covered || inView.isEmpty()) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val now = SystemClock.elapsedRealtime()
