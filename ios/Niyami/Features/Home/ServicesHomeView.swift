@@ -289,7 +289,7 @@ struct Island: Identifiable {
     let palette: [Color]
 
     static let popular: [Island] = [
-        Island(name: "Addu · Gan", region: "Seenu Atoll", price: "1,290", rating: "4.8",
+        Island(name: "Addu", region: "Seenu Atoll", price: "1,290", rating: "4.8",
                flight: "1h 30m", palette: [Color(hex: 0x6FD0E0), Color(hex: 0xBFE9DD)]),
         Island(name: "Hanimaadhoo", region: "Haa Dhaalu", price: "1,150", rating: "4.7",
                flight: "1h 10m", palette: [Color(hex: 0x7EC8C0), Color(hex: 0xE7E3C9)]),

@@ -156,13 +156,13 @@ struct SearchView: View {
 
     private func letterTiles(_ code: String) -> some View {
         let chars = Array(code.uppercased().prefix(3))
-        return HStack(spacing: 4) {
+        return HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 22, weight: .regular))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
-                    .frame(width: 34, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+                    .frame(width: 30, height: 44)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
             }
         }
     }
