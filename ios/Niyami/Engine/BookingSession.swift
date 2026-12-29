@@ -29,6 +29,10 @@ final class BookingSession {
     /// first engine page and sent with every post. Captured once and reused.
     private(set) var requestParameters: [String: String]?
 
+    /// EXPERIMENT (option 2): the exact URL + fields of the last fare-check
+    /// AjaxCall, so it can be replayed over URLSession to test a native engine.
+    private(set) var lastFareAjax: (url: String, fields: [String: String])?
+
     /// Set once payment has been committed on this session. `BookTripPlan` can be
     /// sent only once per booking — a second attempt makes the engine reply
     /// "the system is already processing a request from you" — so a retry must
@@ -219,6 +223,7 @@ final class BookingSession {
             current: current
         )
 
+        lastFareAjax = ("\(Self.engineBase)/AjaxCall.action;jsessionid=\(jsid ?? "")?UID=FARE&UI_ACTION=ajax", fields)
         let reply = try await driver.ajaxCall(uid: "FARE", jsessionid: jsid ?? "", fields: fields)
         return recordFareReply(reply, current: current)
     }
