@@ -1,6 +1,6 @@
 //
 //  WebViewDriver.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 23-12-26.
 //
@@ -265,6 +265,37 @@ final class WebViewDriver {
         throw WebViewDriverError.urlTimeout(pattern: pattern, ms: Int(timeout * 1000))
     }
 
+    /// Await the WebView's next navigation to a URL containing `host`, cancel that
+    /// navigation (so a page we can't render — the Cloudflare-fronted BML gateway —
+    /// is never loaded), and return the URL. Returns nil on timeout.
+    func interceptNavigation(toHost host: String, timeout: TimeInterval = 300) async -> String? {
+        if currentURL.contains(host) { return currentURL }
+        let result = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            navigator.interceptHost = host
+            // The delegate calls onIntercept on the main thread; hop onto the main
+            // actor so the single-resume bookkeeping stays actor-isolated.
+            navigator.onIntercept = { [weak self] url in
+                Task { @MainActor in self?.resolveIntercept(url) }
+            }
+            interceptContinuation = cont
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                resolveIntercept(nil)
+            }
+        }
+        return result
+    }
+
+    private var interceptContinuation: CheckedContinuation<String?, Never>?
+
+    private func resolveIntercept(_ url: String?) {
+        guard let cont = interceptContinuation else { return }
+        interceptContinuation = nil
+        navigator.interceptHost = nil
+        navigator.onIntercept = nil
+        cont.resume(returning: url)
+    }
+
     // MARK: Forms
 
     /// Set the named fields on the page's form (creating hidden inputs for any
@@ -473,7 +504,25 @@ private final class Navigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onFail: ((WKNavigation?, Error) -> Void)?
     var alerts: [String] = []
 
+    /// When set, a navigation to a URL containing this host is cancelled and
+    /// reported via `onIntercept` instead of loading — used to grab the BML
+    /// payment URL without ever rendering the (un-loadable) BML page.
+    var interceptHost: String?
+    var onIntercept: ((String) -> Void)?
+
     func clear() { onFinish = nil; onFail = nil }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let host = interceptHost,
+           let url = navigationAction.request.url?.absoluteString, url.contains(host) {
+            interceptHost = nil
+            decisionHandler(.cancel)
+            onIntercept?(url)
+            return
+        }
+        decisionHandler(.allow)
+    }
 
     // Capture and auto-dismiss alert()/confirm() so the page doesn't stall and
     // we can see validation messages.

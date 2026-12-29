@@ -1,6 +1,6 @@
 //
 //  ReviewView.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 23-12-26.
 //
@@ -55,7 +55,7 @@ struct ReviewView: View {
         .confirmationDialog("Continue to the airline's payment page?",
                             isPresented: $confirming, titleVisibility: .visible) {
             Button("Continue to payment", role: .destructive) {
-                Task { await vm.payOnSite() }
+                vm.startPayment()
             }
             Button("Cancel", role: .cancel) {}
         } message: {

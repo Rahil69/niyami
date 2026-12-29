@@ -1,17 +1,17 @@
-# Moldy
+# Niyami
 
 A native iOS booking client for Maldivian (maldivian.aero).
 
 The airline has no public API — a booking crosses three sites and is gated by
-Cloudflare Turnstile and an engine browser-check. Moldy drives a **hidden
+Cloudflare Turnstile and an engine browser-check. Niyami drives a **hidden
 `WKWebView`** through the real flow and renders **custom SwiftUI** on top. The
 WebView is only shown for a Turnstile tap and the BML card-payment page.
 
 ## Layout
 
 ```
-Moldy/
-  MoldyApp.swift          App entry
+Niyami/
+  NiyamiApp.swift          App entry
   ContentView.swift       Root: hidden WebView + native UI
   Engine/
     WebViewDriver.swift    WKWebView primitives (load, readPage, waitForPage,
@@ -34,8 +34,8 @@ See `docs/` for the field tables and page map.
 ## Build & run
 
 ```sh
-xcodebuild -project Moldy.xcodeproj -scheme Moldy \
+xcodebuild -project Niyami.xcodeproj -scheme Niyami \
   -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-Or open `Moldy.xcodeproj` in Xcode and run. iOS 17+.
+Or open `Niyami.xcodeproj` in Xcode and run. iOS 17+.

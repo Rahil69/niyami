@@ -1,4 +1,4 @@
-# Moldy — agent notes
+# Niyami — agent notes
 
 Native iOS (SwiftUI) booking client for Maldivian. A hidden `WKWebView` drives
 maldivian.aero / book.maldivian.aero; custom SwiftUI sits on top. The WebView is
@@ -7,7 +7,7 @@ shown only for a Turnstile tap and the BML payment page.
 ## Build & run
 
 ```sh
-xcodebuild -project Moldy.xcodeproj -scheme Moldy \
+xcodebuild -project Niyami.xcodeproj -scheme Niyami \
   -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 ```
@@ -15,8 +15,8 @@ xcodebuild -project Moldy.xcodeproj -scheme Moldy \
 Install/launch on a booted simulator:
 
 ```sh
-xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/Moldy.app
-xcrun simctl launch booted me.yazak.moldy
+xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/Niyami.app
+xcrun simctl launch booted me.yazak.niyami
 ```
 
 ## Conventions
@@ -27,7 +27,7 @@ xcrun simctl launch booted me.yazak.moldy
   `Shared/`, `Support/`, `Engine/`. Views are `…View`; the flow store is
   `BookingViewModel`.
 - The project uses a file-system-synchronized group: new files dropped under
-  `Moldy/` are picked up automatically, no project edits.
+  `Niyami/` are picked up automatically, no project edits.
 
 ## The engine
 

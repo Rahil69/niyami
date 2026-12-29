@@ -1,6 +1,6 @@
 //
 //  ContentView.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 23-12-26.
 //
@@ -22,13 +22,21 @@ struct ContentView: View {
                     WebViewOverlayBanner(
                         title: vm.showPayment ? "Secure payment" : "Quick check",
                         message: vm.showPayment
-                            ? "Confirm and pay by card on Maldivian's own page below. Don't close the app."
+                            ? "Review the page below, then tap its Pay button to continue to Bank of Maldives. Don't close the app."
                             : LocalizedStringKey(vm.verifyHint.isEmpty
                                 ? "Complete the check below. Your results load automatically."
                                 : vm.verifyHint)
                     )
                     Spacer()
-                    if !vm.showPayment {
+                    if vm.showPayment {
+                        HStack(spacing: 12) {
+                            Button("Copy page info") { Task { await vm.copyWebViewDebug() } }
+                                .buttonStyle(.bordered)
+                            Button("Cancel", role: .destructive) { vm.cancelPayment() }
+                                .buttonStyle(.bordered)
+                        }
+                        .padding(.bottom, 32)
+                    } else {
                         Button("Cancel search") { vm.cancelSearch() }
                             .buttonStyle(.bordered)
                             .padding(.bottom, 32)
