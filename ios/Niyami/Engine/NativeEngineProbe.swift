@@ -39,6 +39,20 @@ struct NativeEngineProbe {
 
     /// GET `urlString` with the WebView's UA + cookies and classify the reply.
     func get(_ urlString: String) async -> Result {
+        await send(urlString, method: "GET", body: nil)
+    }
+
+    /// POST an engine step (urlencoded form fields) over URLSession. A JSON reply
+    /// is the real engine answering; HTML / 403 means a challenge or stale
+    /// session. This is the write-path test the GET couldn't give.
+    func post(_ urlString: String, fields: [String: String]) async -> Result {
+        let body = fields
+            .map { "\(Self.formEncode($0.key))=\(Self.formEncode($0.value))" }
+            .joined(separator: "&")
+        return await send(urlString, method: "POST", body: body)
+    }
+
+    private func send(_ urlString: String, method: String, body: String?) async -> Result {
         guard let url = URL(string: urlString), let host = url.host else {
             return Result(url: urlString, status: -1, kind: .other,
                           contentType: "", bytes: 0, snippet: "bad url")
@@ -52,11 +66,17 @@ struct NativeEngineProbe {
         let session = URLSession(configuration: config)
 
         var req = URLRequest(url: url)
-        req.httpMethod = "GET"
+        req.httpMethod = method
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                      forHTTPHeaderField: "Accept")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        if let body {
+            req.httpBody = body.data(using: .utf8)
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            // The engine's AjaxCall is an XHR; mark it as one.
+            req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        }
 
         let header = cookies
             .filter { host.hasSuffix($0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain) }
@@ -69,19 +89,25 @@ struct NativeEngineProbe {
             let http = resp as? HTTPURLResponse
             let status = http?.statusCode ?? -1
             let ctype = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
-            let body = String(data: data.prefix(8000), encoding: .utf8) ?? ""
+            let full = String(data: data.prefix(8000), encoding: .utf8) ?? ""
             return Result(
                 url: urlString,
                 status: status,
-                kind: Self.classify(status: status, body: body),
+                kind: Self.classify(status: status, body: full),
                 contentType: ctype,
                 bytes: data.count,
-                snippet: String(body.replacingOccurrences(of: "\n", with: " ").prefix(200))
+                snippet: String(full.replacingOccurrences(of: "\n", with: " ").prefix(200))
             )
         } catch {
             return Result(url: urlString, status: -1, kind: .other,
                           contentType: "", bytes: 0, snippet: "error: \(error.localizedDescription)")
         }
+    }
+
+    private static func formEncode(_ s: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
     /// Classify the reply. Order matters: a challenge can return 200.
@@ -98,6 +124,11 @@ struct NativeEngineProbe {
             || b.contains("request unsuccessful") || b.contains("reese84")
             || b.contains("enable javascript and cookies to continue")
         if challenge { return .challenge }
+        // A JSON body is the engine's AjaxCall reply (HTML would be a challenge
+        // or a stale-session redirect).
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{"), b.contains("\"data\"") || b.contains("\"sessionid\"")
+            || b.contains("\"pagedata\"") || b.contains("\"business\"") { return .engine }
         // Only the booking SPA carries pageDefinitionConfig — the marketing
         // homepage links to /plnext/ too, so don't match on that.
         if b.contains("pagedefinitionconfig") { return .engine }

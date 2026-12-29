@@ -277,8 +277,7 @@ final class BookingViewModel {
                      "UA: \(ua.prefix(60))…",
                      "cookies: \(cookies.map(\.name).joined(separator: ", "))",
                      ""]
-        for target in targets {
-            let r = await probe.get(target)
+        func label(_ r: NativeEngineProbe.Result) -> [String] {
             let mark: String
             switch r.kind {
             case .challenge: mark = "⛔️ CHALLENGE"
@@ -286,8 +285,23 @@ final class BookingViewModel {
             case .marketing: mark = "➖ marketing"
             case .other:     mark = "❔ other"
             }
-            lines.append("\(mark) \(r.status) \(r.url)")
-            lines.append("   \(r.contentType) \(r.bytes)B — \(r.snippet)")
+            return ["\(mark) \(r.status) \(r.url)",
+                    "   \(r.contentType) \(r.bytes)B — \(r.snippet)"]
+        }
+
+        for target in targets {
+            lines += label(await probe.get(target))
+        }
+
+        // The real write-path test: replay the last fare-check AjaxCall (a POST)
+        // over URLSession. Read-only (just prices), so safe to run for real.
+        if let fare = session.lastFareAjax {
+            lines.append("")
+            lines.append("POST fare AjaxCall:")
+            lines += label(await probe.post(fare.url, fields: fare.fields))
+        } else {
+            lines.append("")
+            lines.append("(no fare check yet — pick a flight first to test the POST path)")
         }
         let text = lines.joined(separator: "\n")
         UIPasteboard.general.string = text
