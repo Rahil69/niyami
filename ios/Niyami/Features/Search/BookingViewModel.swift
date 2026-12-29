@@ -592,26 +592,37 @@ final class BookingViewModel {
     /// expected next-pageId sets are loose because the docs disagree on the
     /// exact ALPI/APIS/DFSR ordering — accept any plausible forward page and
     /// stop at PURC (the review page), before seats are held.
+    /// A `postAction` that uses the native (URLSession) engine when the
+    /// experiment toggle is on, else the WebView.
+    @discardableResult
+    private func postStep(
+        _ action: String, fields: [String: String], charset: Bool = false, expect ids: [String]
+    ) async throws -> EnginePage {
+        useNativeEngine
+            ? try await session.nativePostAction(action, fields: fields, charset: charset, expect: ids)
+            : try await session.postAction(action, fields: fields, charset: charset, expect: ids)
+    }
+
     func submitPassengerDetails() async {
         booking = true
         bookingError = nil
         var step = "traveller-info"
         do {
             // 1. Traveller information (AddElementsTravellerInformation → ALPI).
-            try await session.postAction(
+            try await postStep(
                 "AddElementsTravellerInformation.action",
                 fields: ["FROM_PAX": "false", "TYPE": "AIR_TRIP_FARE", "CABIN": cabin],
                 expect: ["ALPI", "APIS", "DFSR", "PURC"]
             )
             // 2. Names & contact (AddElementsAPIS → APIS).
             step = "names-contact"
-            try await session.postAction(
+            try await postStep(
                 "AddElementsAPIS.action", fields: namesContactFields(), charset: true,
                 expect: ["APIS", "DFSR", "PURC"]
             )
             // 3. Travel documents (AddElementsDynamicCatalogFromAPIS → DFSR).
             step = "travel-docs"
-            let purc = try await session.postAction(
+            let purc = try await postStep(
                 "AddElementsDynamicCatalogFromAPIS.action", fields: travelDocFields(), charset: true,
                 expect: ["DFSR", "PURC"]
             )

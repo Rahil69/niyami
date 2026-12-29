@@ -342,6 +342,43 @@ final class BookingSession {
         return recordFareReply(reply, current: current)
     }
 
+    /// `postAction` over URLSession instead of the WebView. POSTs the same form
+    /// (common params + PAGE_TICKET + step fields), parses the engine page out of
+    /// the HTML reply, records it, and checks the pageId is one of `expect`.
+    /// Cookies are re-seeded from the (stable) WebView jar each call; the only
+    /// state that must flow between steps is PAGE_TICKET, carried in `remember`.
+    @discardableResult
+    func nativePostAction(
+        _ action: String,
+        fields: [String: String],
+        charset: Bool = false,
+        expect ids: [String],
+        timeout: TimeInterval = 30
+    ) async throws -> EnginePage {
+        let url = await actionURL(action, charset: charset)
+        let all = await allFields(fields)
+        guard let ua = await driver.userAgent() else { throw WebViewDriverError.unexpectedJSResult }
+        let client = NativeEngineProbe(userAgent: ua, cookies: await driver.engineCookies())
+        let raw = await client.postRaw(url, fields: all)
+
+        guard raw.error == nil, let page = NativeEngineProbe.parseEnginePage(html: raw.body, url: url) else {
+            throw WebViewDriverError.pageTimeout(
+                allowed: ids.joined(separator: "/"),
+                timeoutMs: Int(timeout * 1000),
+                diagnostic: "native post \(action) status=\(raw.status): \(String(raw.body.prefix(200)))"
+            )
+        }
+        remember(page)
+        guard ids.isEmpty || ids.contains(where: { page.pageId == $0 || page.pageId.contains($0) }) else {
+            throw WebViewDriverError.pageTimeout(
+                allowed: ids.joined(separator: "/"),
+                timeoutMs: Int(timeout * 1000),
+                diagnostic: "native post \(action) → pageId=\(page.pageId)"
+            )
+        }
+        return page
+    }
+
     // MARK: - Payment hand-off (human-in-the-loop)
 
     /// Submit the booking confirmation form (BookTripPlan) and wait for the
