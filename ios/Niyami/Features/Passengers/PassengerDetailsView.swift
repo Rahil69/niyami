@@ -112,7 +112,7 @@ struct PassengerDetailsView: View {
                 }
             }
             Button {
-                store.add(SavedPassenger(from: traveller))
+                store.save(SavedPassenger(from: traveller, contact: vm.contact))
             } label: {
                 Label("Save these details", systemImage: "square.and.arrow.down")
             }

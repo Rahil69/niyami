@@ -112,9 +112,15 @@ final class BookingViewModel {
     func clearBookingError() { bookingError = nil }
 
     /// Autofill one traveller from a saved passenger, keeping its engine identity.
+    /// Also fills the booking contact from the saved passenger when it has one.
     func applySaved(_ saved: SavedPassenger, toTravellerID id: String) {
         guard let i = travellers.firstIndex(where: { $0.engineId == id }) else { return }
         travellers[i].apply(saved)
+        if !saved.email.isEmpty { contact.email = saved.email }
+        if !saved.mobile.isEmpty {
+            contact.mobileDialCode = saved.mobileDialCode
+            contact.mobile = saved.mobile
+        }
     }
 
     var destinations: [Airport] {
