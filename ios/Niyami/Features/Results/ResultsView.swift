@@ -16,22 +16,18 @@ struct ResultsView: View {
 
             if vm.results.isEmpty {
                 ContentUnavailableView(
-                    "No fares",
+                    "No flights",
                     systemImage: "airplane.departure",
                     description: Text(vm.lastPageId == "FDCT"
                         ? "No flights on that date. Try another day."
-                        : "The engine returned \(vm.lastPageId) with no priced offers.")
-                )
+                        : "The engine returned \(vm.lastPageId) with no priced offers."))
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        header
-                        if !vm.canBook {
-                            roundTripNotice
-                        }
-                        ForEach(vm.results) { option in
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 16) {
+                        filters
+                        ForEach(Array(vm.results.enumerated()), id: \.element.id) { index, option in
                             Button { Task { await vm.selectFare(option) } } label: {
-                                FlightCard(option: option)
+                                TicketCard(option: option, best: index == 0)
                             }
                             .buttonStyle(.plain)
                             .disabled(!vm.canBook || vm.booking)
@@ -42,7 +38,7 @@ struct ResultsView: View {
                 }
             }
         }
-        .navigationTitle("Ticket reservation")
+        .navigationTitle("Select Flight")
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if vm.booking { BusyOverlay(text: "Checking fare…") } }
         .alert("Error", isPresented: .constant(vm.bookingError != nil)) {
@@ -50,128 +46,175 @@ struct ResultsView: View {
         } message: { Text(vm.bookingError ?? "") }
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: -4) {
-                Text("Select")
-                    .font(.system(size: 30, weight: .regular))
-                    .foregroundStyle(Theme.inkDim)
-                Text("Flight")
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(Theme.ink)
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(["Stops", "Airlines", "Cabin Class", "Times"], id: \.self) { name in
+                    HStack(spacing: 6) {
+                        Text(name).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink)
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.inkDim)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Capsule().fill(Theme.surface).overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1)))
+                }
             }
-            Spacer()
-            Text("\(vm.results.count) found")
-                .font(.niyamiCaption)
-                .foregroundStyle(Theme.inkDim)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Theme.surface).overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1)))
+            .padding(.bottom, 2)
         }
-        .padding(.bottom, 2)
-    }
-
-    private var roundTripNotice: some View {
-        Label("Round-trip booking isn't wired up yet — these are view-only.",
-              systemImage: "info.circle")
-            .font(.footnote)
-            .foregroundStyle(Theme.inkDim)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surfaceHi))
+        .scrollClipDisabled()
     }
 }
 
-/// A flight offer rendered as a boarding-card: airline, the route with a dashed
-/// flight line, seats, and a dark price pill.
-private struct FlightCard: View {
+/// A flight offer as a boarding-pass ticket: times + route, a perforation, then
+/// price + class, with the airline on the stub. The cheapest is highlighted.
+private struct TicketCard: View {
     let option: FareOption
+    let best: Bool
+
+    private var fg: Color { best ? .white : Theme.ink }
+    private var fgDim: Color { best ? Color.white.opacity(0.8) : Theme.inkDim }
 
     var body: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(Theme.coral.opacity(0.14))
-                    .frame(width: 34, height: 34)
-                    .overlay(Image(systemName: "airplane")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.coral))
-                Text(option.airline)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                if let seats = option.seatsLeft, seats <= 5 {
-                    Text("\(seats) left")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.coral)
+        HStack(spacing: 0) {
+            main
+            stub
+        }
+        .background(ticketBackground)
+        .overlay(notches)
+        .clipShape(TicketShape())
+        .overlay(TicketShape().strokeBorder(best ? Color.clear : Theme.line, lineWidth: 1))
+    }
+
+    private var main: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if !option.departTime.isEmpty {
+                HStack(alignment: .top) {
+                    time(option.departTime, option.origin, align: .leading)
+                    Spacer()
+                    middle
+                    Spacer()
+                    time(option.arriveTime, option.destination, align: .trailing)
+                }
+            } else {
+                HStack(alignment: .center) {
+                    code(option.origin, option.cityFrom, align: .leading)
+                    middle
+                    code(option.destination, option.cityTo, align: .trailing)
                 }
             }
 
-            route
-
-            Rectangle().fill(Theme.line).frame(height: 1)
+            Line().stroke(style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                .foregroundStyle(best ? Color.white.opacity(0.4) : Theme.line)
+                .frame(height: 1)
 
             HStack {
-                Text("Economy")
-                    .font(.niyamiCaption)
-                    .foregroundStyle(Theme.inkDim)
+                labelled("Price", "\(option.currency) \(option.amountText)")
                 Spacer()
-                HStack(spacing: 4) {
-                    Text(option.currency).font(.system(size: 12, weight: .semibold))
-                    Text(option.amountText).font(.system(size: 16, weight: .bold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Theme.ink))
+                labelled("Class", "Economy", align: .trailing)
             }
         }
         .padding(18)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous)
-                .strokeBorder(Theme.line, lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var route: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(option.origin).font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.ink)
-                Text(option.cityFrom).font(.niyamiCaption).foregroundStyle(Theme.inkDim).lineLimit(1)
+    private var stub: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                Circle().fill(best ? Color.white.opacity(0.22) : Theme.accentWash).frame(width: 40, height: 40)
+                Image(systemName: "airplane")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(best ? .white : Theme.accent)
             }
-            dashedLine
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(option.destination).font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.ink)
-                Text(option.cityTo).font(.niyamiCaption).foregroundStyle(Theme.inkDim).lineLimit(1)
+            Text(option.airline)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(fgDim)
+                .multilineTextAlignment(.center)
+            if let seats = option.seatsLeft, seats <= 5 {
+                Text("\(seats) left").font(.system(size: 10, weight: .bold)).foregroundStyle(best ? .white : Theme.accent)
             }
+        }
+        .frame(width: 92)
+        .padding(.vertical, 18)
+        .overlay(alignment: .leading) {
+            Line(vertical: true).stroke(style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                .foregroundStyle(best ? Color.white.opacity(0.4) : Theme.line)
+                .frame(width: 1)
+                .padding(.vertical, 14)
         }
     }
 
-    private var dashedLine: some View {
-        ZStack {
-            Line()
-                .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                .foregroundStyle(Theme.inkFaint)
-                .frame(height: 1)
+    private var middle: some View {
+        VStack(spacing: 3) {
             Image(systemName: "airplane")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 6)
-                .background(Theme.surface)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(best ? .white : Theme.accent)
+            if !option.duration.isEmpty {
+                Text(option.duration).font(.system(size: 11, weight: .medium)).foregroundStyle(fgDim)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 26)
+    }
+
+    private func time(_ t: String, _ airport: String, align: HorizontalAlignment) -> some View {
+        VStack(alignment: align, spacing: 2) {
+            Text(t).font(.system(size: 17, weight: .bold)).foregroundStyle(fg)
+            Text(airport).font(.system(size: 13, weight: .medium)).foregroundStyle(fgDim)
+        }
+    }
+
+    private func code(_ c: String, _ city: String, align: HorizontalAlignment) -> some View {
+        VStack(alignment: align, spacing: 2) {
+            Text(c).font(.system(size: 24, weight: .bold)).foregroundStyle(fg)
+            Text(city).font(.system(size: 12, weight: .medium)).foregroundStyle(fgDim).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
+    }
+
+    private func labelled(_ label: String, _ value: String, align: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: align, spacing: 3) {
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(fgDim)
+            Text(value).font(.system(size: 16, weight: .bold)).foregroundStyle(fg)
+        }
+    }
+
+    @ViewBuilder private var ticketBackground: some View {
+        if best {
+            LinearGradient(colors: [Theme.accentSoft1, Theme.accentSoft2], startPoint: .topLeading, endPoint: .bottomTrailing)
+        } else {
+            Theme.surface
+        }
+    }
+
+    /// Carve the two boarding-pass notches at the perforation.
+    private var notches: some View {
+        GeometryReader { geo in
+            let x = geo.size.width - 92
+            Circle().fill(Theme.canvas).frame(width: 18, height: 18).position(x: x, y: 0)
+            Circle().fill(Theme.canvas).frame(width: 18, height: 18).position(x: x, y: geo.size.height)
+        }
+        .allowsHitTesting(false)
     }
 }
 
-/// A single horizontal line, for the dashed route.
+/// Rounded ticket outline (plain rounded rect; notches are overlaid).
+private struct TicketShape: InsettableShape {
+    var inset: CGFloat = 0
+    func path(in rect: CGRect) -> Path {
+        Path(roundedRect: rect.insetBy(dx: inset, dy: inset), cornerRadius: 22, style: .continuous)
+    }
+    func inset(by amount: CGFloat) -> some InsettableShape {
+        var s = self; s.inset += amount; return s
+    }
+}
+
+/// A single line (horizontal by default), for dashed perforations.
 private struct Line: Shape {
+    var vertical = false
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        p.move(to: CGPoint(x: 0, y: rect.midY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        if vertical {
+            p.move(to: CGPoint(x: rect.midX, y: 0)); p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        } else {
+            p.move(to: CGPoint(x: 0, y: rect.midY)); p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        }
         return p
     }
 }
