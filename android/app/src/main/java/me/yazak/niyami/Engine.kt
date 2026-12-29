@@ -74,6 +74,7 @@ class FareExpired : Exception()
 // The check's pass lasts five minutes from when it is given, which is after the page was asked for.
 private const val CHECK_LASTS = 285_000L
 private const val RENEW_AFTER = 240_000L
+private const val ANSWER_WITHIN = 4_000L
 
 class Engine(
     first: WebView,
@@ -125,6 +126,10 @@ class Engine(
                         !request.isForMainFrame &&
                             ((atHome && isDeadWeight(address)) || (onlyReading && isBookingInterface(address)))
                     return if (unused) nothing() else null
+                }
+
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    if (view === web) askAgain()
                 }
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
@@ -269,12 +274,24 @@ class Engine(
     /** Those waiting for an answer of the page, which never comes once Android has closed it. */
     private val waiting = mutableSetOf<CancellableContinuation<String>>()
 
-    private suspend fun js(code: String): String = suspendCancellableCoroutine { c ->
+    /**
+     * Asks the page. It says nothing when it is replaced before it could answer: newer versions of the
+     * browser then never call back, so whoever polls must be able to ask the next page.
+     */
+    private suspend fun js(code: String): String = withTimeoutOrNull(ANSWER_WITHIN) { ask(code) }.orEmpty()
+
+    private suspend fun ask(code: String): String = suspendCancellableCoroutine { c ->
         waiting += c
         c.invokeOnCancellation { waiting -= c }
         web.evaluateJavascript(code) { raw ->
             if (waiting.remove(c)) c.resume(if (raw == null || raw == "null") "" else JSONArray("[$raw]").optString(0))
         }
+    }
+
+    private fun askAgain() {
+        val left = waiting.toList()
+        waiting.clear()
+        left.forEach { it.resume("") }
     }
 
     /** Without this, Android would close the whole app with the page. */
@@ -460,17 +477,6 @@ class Engine(
             .distinct()
             .joinToString("; ")
 
-    // Do not put customer information, payment links or session tokens on the clipboard.
-    suspend fun pageInfo() =
-        js(
-            """(() => [
-        location.hostname,
-        'Forms: ' + document.forms.length,
-        'Terms: ' + !!document.querySelector('#terms_agree'),
-        'Submit: ' + !!document.querySelector('#form-submit')
-    ].join('\n'))()"""
-        )
-
     private suspend fun post(
         url: String,
         values: Map<String, String>,
@@ -602,13 +608,14 @@ class Engine(
     private suspend fun webCheckout(
         target: String,
         values: Map<String, String>,
-        reveal: (Boolean) -> Unit,
+        progress: (String) -> Unit,
     ): HttpUrl {
         val start = android.os.SystemClock.elapsedRealtime()
         bankLink = null
         waitingForBank = true
         onlyReading = false
         var seen = ""
+        var changed = start
         try {
             val sent =
                 js(
@@ -616,7 +623,7 @@ class Engine(
                 )
             // Only when nothing was sent, as it can only be sent once.
             if (sent == "elsewhere") web.postUrl(target, encode(values))
-            waitUntil(300) {
+            waitUntil(150) {
                 val current = web.url?.toHttpUrlOrNull()
                 if (current != null && transactionId(current) != null) bankLink = current
                 if (bankLink != null) return@waitUntil true
@@ -626,6 +633,7 @@ class Engine(
                     val state = js("(function(){${scripts.getValue("handoff")}})()")
                     val step = "$state at ${current?.host} ${current?.encodedPath?.substringBefore(';')?.substringAfterLast('/')}"
                     if (step != seen) android.util.Log.i("NiyamiPay", "hand-off: $step after ${elapsed / 1000} s")
+                    if (step != seen) changed = now()
                     seen = step
                     if (state == "pending" || (elapsed > 30000 && state == "review"))
                         throw PaymentUnavailable(
@@ -635,20 +643,25 @@ class Engine(
                         throw PaymentUnavailable(
                             "Maldivian didn't open the payment. ${state.removePrefix("refused").trim()} Check Manage Booking on its website."
                         )
-                    // Whatever the airline shows instead of its payment can only be answered there.
-                    reveal(elapsed > 30000 && state in listOf("terms", "airline", "other"))
+                    if (state.startsWith("terms")) progress("Connecting to the bank…")
+                    // Its website is never shown for this, as with buses: it says no more than this does.
+                    if (now() - changed > 60_000 && (state.startsWith("terms") || state in listOf("airline", "other")))
+                        throw PaymentUnavailable(
+                            "Maldivian didn't open the payment, and your card wasn't charged. Your seats may be held: check Manage Booking on its website before booking again."
+                        )
                 }
                 false
             }
+            // The airline's page counts down and then cancels the booking, even while it is being paid.
+            web.loadUrl("about:blank")
             return checkNotNull(bankLink)
         } finally {
-            reveal(false)
             waitingForBank = false
             bankLink = null
         }
     }
 
-    suspend fun checkout(bank: Bank, reveal: (Boolean) -> Unit) {
+    suspend fun checkout(bank: Bank, progress: (String) -> Unit) {
         val urls = payment.obj("externalPaymentBean").obj("externalPaymentURLMap")
         val values =
             fields(
@@ -674,7 +687,7 @@ class Engine(
             )
         val target = url("BookTripPlan") + "?X-Accept-Charset=iso-8859-1"
         // The browser holds the airline's session, and the page before the bank's needs it.
-        bank.loadAt(webCheckout(target, values, reveal))
+        bank.loadAt(webCheckout(target, values, progress))
     }
 
     suspend fun confirm(bank: Bank): Boolean {

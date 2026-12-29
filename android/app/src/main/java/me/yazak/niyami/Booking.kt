@@ -165,13 +165,6 @@ class Booking(
             }
     }
 
-    fun copyDiagnostic(text: String) {
-        val clipboard =
-            engine.web.context.getSystemService(android.content.ClipboardManager::class.java)
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Niyami diagnostic", text))
-        error = "$text\n\nCopied to clipboard."
-    }
-
     /** Goes to the search. The airports are loaded once, unless they are [reset]. */
     fun open(reset: Boolean = false) {
         screen = Screen.Search
@@ -377,10 +370,9 @@ class Booking(
                     "PURC",
                 )
             reference = engine.payment.str("recLoc").ifBlank { reference }
-            busy = "Opening the payment…"
+            busy = "Booking with Maldivian…"
             val client = bankFactory()
-            engine.checkout(client) { browser = it }
-            browser = false
+            engine.checkout(client) { busy = it }
             if (client.alreadyPaid) finishPayment(client)
             else {
                 bank = client

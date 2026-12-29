@@ -42,7 +42,7 @@ data class Bounds(val west: Double, val south: Double, val east: Double, val nor
         south < other.north + MARGIN && north > other.south - MARGIN
 }
 
-private fun boundsOf(points: List<LngLat>) =
+internal fun boundsOf(points: List<LngLat>) =
     Bounds(points.minOf { it.lng }, points.minOf { it.lat }, points.maxOf { it.lng }, points.maxOf { it.lat })
 
 /** A vehicle on the map, with what it needs to be drawn. */

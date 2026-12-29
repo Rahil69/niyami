@@ -23,7 +23,7 @@ It follows the iOS design up to commit `8b1aeab`, and shares it with RTL through
 The airline has no public API: a booking crosses three sites and is gated by Cloudflare
 Turnstile and an engine browser check. Niyami drives a **hidden WebView** through the real
 flow and draws **Jetpack Compose** screens on top. The WebView is only shown when Turnstile
-wants a tap, or if the payment hand-off gets stuck.
+wants a tap. Paying never shows it.
 
 That page takes more memory than the rest of the app, so `SaveBrowser` in `MainActivity.kt` unloads it on
 the other pages and in the background, but never during a search, booking or payment.

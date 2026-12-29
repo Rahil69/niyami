@@ -168,7 +168,10 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     val sheet = rememberSheet()
     val mapCovered = !wide && (!onMap || (screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL))
     val allBuses = rememberAllBuses(rtl, lines.data, inView, showAll, mapCovered)
+    val showFerries = onMap && model.mode == Mode.FERRIES && lineId == null && sailingId == null
+    val allFerries = rememberAllFerries(rtl, liveFerries.data.orEmpty(), lines.data.orEmpty(), inView, showFerries, mapCovered)
     val here = (found ?: model.lastPlace)?.takeIf { isServed(it, inMode) }
+    LaunchedEffect(here, inMode, model.mode) { here?.let { model.openAreaAround(it, inMode) } }
     val scene = when {
         ferry != null -> remember(ferry, tracking.data) {
             val color = ferry.color(lines.data.orEmpty())
@@ -203,7 +206,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                     else -> areaFocus(area ?: RtlModel.CAPITAL.takeIf { model.mode != Mode.FERRIES }, inMode, lines.data.orEmpty(), model.mode)
                 },
             )
-        }.copy(vehicles = allBuses)
+        }.copy(vehicles = if (showFerries) allFerries else allBuses, boats = showFerries)
     }
     var followed by remember { mutableStateOf<String?>(null) }
     // Opening something else and going to the visitor's location both move the map elsewhere.
