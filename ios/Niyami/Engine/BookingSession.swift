@@ -285,6 +285,63 @@ final class BookingSession {
         return page
     }
 
+    // MARK: - Native fare check (option 2 experiment)
+
+    /// Fare check issued over `URLSession` instead of the WebView. Identical
+    /// field assembly to `fareCheck`; only the transport differs. Replays the
+    /// WebView's Cloudflare/Incapsula clearance (UA + cookies) — proven to be
+    /// accepted by the engine. Read-only (pricing): holds nothing, charges
+    /// nothing.
+    @discardableResult
+    func nativeFareCheck(
+        recoId: String,
+        flightId: String,
+        returnFlightId: String? = nil,
+        returnRecoId: String? = nil
+    ) async throws -> EnginePage {
+        let current = try await driver.readPage()
+        let context = try await driver.readEngineContext()
+        if requestParameters == nil, let parameters = context.requestParameters {
+            requestParameters = parameters
+        }
+
+        var jsid = context.jsessionid
+        if jsid == nil { jsid = await driver.cookieJSESSIONID() }
+        if jsid == nil { jsid = jsessionid }
+        if let jsid { jsessionid = jsid }
+
+        let fields = fareFields(
+            recoId: recoId,
+            flightId: flightId,
+            returnFlightId: returnFlightId,
+            returnRecoId: returnRecoId,
+            requestParameters: context.requestParameters ?? requestParameters ?? [:],
+            current: current
+        )
+        let url = "\(Self.engineBase)/AjaxCall.action;jsessionid=\(jsid ?? "")?UID=FARE&UI_ACTION=ajax"
+        lastFareAjax = (url, fields)
+
+        guard let ua = await driver.userAgent() else { throw WebViewDriverError.unexpectedJSResult }
+        let client = NativeEngineProbe(userAgent: ua, cookies: await driver.engineCookies())
+        let raw = await client.postRaw(url, fields: fields)
+
+        // Only a JSON body is a real reply; HTML means a stale session or a block.
+        guard raw.error == nil,
+              let data = raw.body.data(using: .utf8),
+              let json = try? JSONValue(data: data),
+              json.object != nil else {
+            throw WebViewDriverError.ajaxNotJSON(
+                status: raw.status, url: url, bodyStart: String(raw.body.prefix(300)))
+        }
+        let reply = AjaxReply(
+            status: raw.status,
+            rawText: raw.body,
+            data: json["data"] ?? .object([:]),
+            sessionId: json["sessionId"]?.string
+        )
+        return recordFareReply(reply, current: current)
+    }
+
     // MARK: - Payment hand-off (human-in-the-loop)
 
     /// Submit the booking confirmation form (BookTripPlan) and wait for the

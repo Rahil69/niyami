@@ -255,6 +255,11 @@ final class BookingViewModel {
     /// Toggles the experimental native-engine probe (and its menu entry).
     static let nativeExperimentEnabled = true
 
+    /// When on, engine steps that have a native (URLSession) path use it instead
+    /// of the WebView. Off by default so the working path is untouched; toggled
+    /// from the ⋯ menu. Stage 1 wires the fare check.
+    var useNativeEngine = false
+
     /// Replay the WebView's Cloudflare clearance from `URLSession` against a few
     /// engine URLs and report whether Cloudflare lets it through or re-challenges.
     /// Read-only — never posts a booking step. Result is shown + copied so it can
@@ -528,7 +533,9 @@ final class BookingViewModel {
         booking = true
         bookingError = nil
         do {
-            let alpi = try await session.fareCheck(recoId: option.recoId, flightId: flightId)
+            let alpi = useNativeEngine
+                ? try await session.nativeFareCheck(recoId: option.recoId, flightId: flightId)
+                : try await session.fareCheck(recoId: option.recoId, flightId: flightId)
             cabin = alpi.business?["ListItineraryView"]?["listItineraryElem"]?[0]?["cabin"]?.string ?? ""
             travellers = parseTravellers(alpi)
             if travellers.isEmpty { travellers = defaultTravellers() }
