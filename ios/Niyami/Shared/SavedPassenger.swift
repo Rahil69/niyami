@@ -23,21 +23,40 @@ struct SavedPassenger: Identifiable, Codable, Equatable {
     var issuingCountry = "MV"
     var expiry = Calendar.current.date(byAdding: .year, value: 5, to: .now) ?? .now
 
+    // Optional saved contact (reused to fill the booking's contact section).
+    var email = ""
+    var mobileDialCode = "960"
+    var mobile = ""
+
     var displayName: String {
         let name = "\(firstName) \(lastName)".trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? "Unnamed passenger" : name
     }
+
+    /// Two saved passengers are "the same person" when name + document match
+    /// (case-insensitive). Used to update instead of adding a duplicate.
+    func sameIdentity(as other: SavedPassenger) -> Bool {
+        func norm(_ s: String) -> String {
+            s.trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        return norm(firstName) == norm(other.firstName)
+            && norm(lastName) == norm(other.lastName)
+            && norm(docNumber) == norm(other.docNumber)
+    }
 }
 
 extension SavedPassenger {
-    /// Build a saved passenger from a filled-in traveller, dropping the
-    /// engine-specific identity (engineId / type / label).
-    init(from t: TravellerInput) {
+    /// Build a saved passenger from a filled-in traveller (and optionally the
+    /// booking contact), dropping the engine-specific identity.
+    init(from t: TravellerInput, contact: ContactInfo? = nil) {
         self.init(
             title: t.title, firstName: t.firstName, lastName: t.lastName,
             nationality: t.nationality, dateOfBirth: t.dateOfBirth,
             docType: t.docType, docNumber: t.docNumber, gender: t.gender,
-            issuingCountry: t.issuingCountry, expiry: t.expiry
+            issuingCountry: t.issuingCountry, expiry: t.expiry,
+            email: contact?.email ?? "",
+            mobileDialCode: contact?.mobileDialCode ?? "960",
+            mobile: contact?.mobile ?? ""
         )
     }
 }

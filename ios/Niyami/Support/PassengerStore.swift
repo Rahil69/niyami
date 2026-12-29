@@ -27,29 +27,30 @@ final class PassengerStore {
         load()
     }
 
-    func add(_ p: SavedPassenger) {
-        passengers.append(p)
-        save()
-    }
-
-    /// Add, or replace an existing entry with the same id.
-    func upsert(_ p: SavedPassenger) {
+    /// Save a passenger: update the one with the same id (an edit), else update
+    /// one that's the same person (same name + document) to avoid duplicates,
+    /// else add it.
+    func save(_ p: SavedPassenger) {
         if let i = passengers.firstIndex(where: { $0.id == p.id }) {
             passengers[i] = p
+        } else if let i = passengers.firstIndex(where: { $0.sameIdentity(as: p) }) {
+            var merged = p
+            merged.id = passengers[i].id   // keep the existing entry's identity
+            passengers[i] = merged
         } else {
             passengers.append(p)
         }
-        save()
+        persist()
     }
 
     func remove(_ p: SavedPassenger) {
         passengers.removeAll { $0.id == p.id }
-        save()
+        persist()
     }
 
     func remove(at offsets: IndexSet) {
         passengers.remove(atOffsets: offsets)
-        save()
+        persist()
     }
 
     private func load() {
@@ -58,7 +59,7 @@ final class PassengerStore {
         passengers = list
     }
 
-    private func save() {
+    private func persist() {
         guard let data = try? JSONEncoder().encode(passengers) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
