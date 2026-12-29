@@ -27,7 +27,7 @@ struct SearchView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Label("Home", systemImage: "chevron.left") }
+                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -42,7 +42,7 @@ struct SearchView: View {
                                 Label("Native engine (fare + passenger)", systemImage: "bolt")
                             }
                         }
-                    } label: { Image(systemName: "ellipsis.circle") }
+                    } label: { Image(systemName: "ellipsis") }
                 }
             }
             .navigationDestination(for: BookingViewModel.Route.self) { route in
@@ -57,55 +57,67 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Search form
+    // MARK: - Form
 
     private var searchForm: some View {
         ZStack {
             SeaBackground()
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("Find a flight")
-                        .font(.niyamiDisplay)
-                        .foregroundStyle(Theme.ink)
+                VStack(alignment: .leading, spacing: 22) {
+                    serviceTabs
                     routeCard
                     optionTiles
-                    popularRoutes
+                    searchButton
+                    specialOffers
                 }
                 .padding(.horizontal, Theme.Metric.gutter)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
             }
         }
-        .safeAreaInset(edge: .bottom) { searchBar }
-        .sheet(item: $sheet) { which in sheetContent(which) }
+        .sheet(item: $sheet) { sheetContent($0) }
         .alert("Search", isPresented: .constant(vm.bookingError != nil)) {
             Button("OK") { vm.clearBookingError() }
         } message: { Text(vm.bookingError ?? "") }
     }
 
+    private var serviceTabs: some View {
+        HStack(spacing: 10) {
+            ForEach(TravelService.all) { s in
+                let active = s.status == .live
+                HStack(spacing: 8) {
+                    Image(systemName: s.systemImage).font(.system(size: 15, weight: .semibold))
+                    Text(s.name).font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(active ? Theme.ink : Theme.inkFaint)
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(
+                    Capsule().fill(active ? Theme.surface : .clear)
+                        .overlay(Capsule().strokeBorder(active ? Theme.line : .clear, lineWidth: 1))
+                )
+            }
+            Spacer()
+        }
+    }
+
     private var routeCard: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             endpoint(label: "From", code: vm.originCode, align: .leading) { sheet = .origin }
-            swapButton
+            swap
             endpoint(label: "To", code: vm.destinationCode, align: .trailing) { sheet = .destination }
         }
-        .padding(18)
+        .padding(20)
         .frame(maxWidth: .infinity)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous)
-            .strokeBorder(Theme.line, lineWidth: 1))
+        .cardStyle()
     }
 
     private func endpoint(label: String, code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
-            VStack(alignment: align, spacing: 8) {
-                Text(label).font(.niyamiCaption).foregroundStyle(Theme.inkDim)
+            VStack(alignment: align, spacing: 10) {
+                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim)
                 letterBoxes(code)
                 Text(code.isEmpty ? "Choose" : vm.airportName(code))
-                    .font(.niyamiCaption)
-                    .foregroundStyle(Theme.inkDim)
-                    .lineLimit(1)
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
         }
@@ -114,118 +126,83 @@ struct SearchView: View {
 
     private func letterBoxes(_ code: String) -> some View {
         let chars = Array(code.uppercased().prefix(3))
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .font(.system(size: 20, weight: .heavy))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
-                    .frame(width: 38, height: 46)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surfaceHi))
+                    .frame(width: 32, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi))
             }
         }
     }
 
-    private var swapButton: some View {
-        Button {
-            let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
-        } label: {
-            Image(systemName: "arrow.left.arrow.right")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(Circle().fill(Theme.coral))
+    private var swap: some View {
+        ZStack {
+            Arc().stroke(style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                .foregroundStyle(Theme.inkFaint.opacity(0.6))
+                .frame(width: 64, height: 26)
+            Button {
+                let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 42, height: 42).background(Circle().fill(Theme.accent))
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .padding(.top, 26)
     }
 
     private var optionTiles: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Menu {
-                ForEach(TripType.allCases) { t in
-                    Button(t.rawValue) { vm.tripType = t }
-                }
+                ForEach(TripType.allCases) { t in Button(t.rawValue) { vm.tripType = t } }
             } label: {
                 tile(icon: "arrow.left.arrow.right", value: vm.tripType == .round ? "Return" : "One way")
             }
-
             Button { sheet = .passengers } label: {
-                tile(icon: "person.2.fill", value: "\(vm.passengers.total) pax")
-            }
-            .buttonStyle(.plain)
-
+                tile(icon: "person.2.fill", value: "\(vm.passengers.total) People")
+            }.buttonStyle(.plain)
             Button { sheet = .date } label: {
                 tile(icon: "calendar", value: Self.dateFmt.string(from: vm.departDate))
-            }
-            .buttonStyle(.plain)
+            }.buttonStyle(.plain)
         }
     }
 
     private func tile(icon: String, value: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(Theme.coral)
-            Text(value)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.accent)
+                .frame(width: 40, height: 40).background(Circle().fill(Theme.accentWash))
+            Text(value).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+        .frame(maxWidth: .infinity).padding(.vertical, 16).cardStyle(radius: 18)
     }
 
-    private var popularRoutes: some View {
+    private var searchButton: some View {
+        Button { vm.startSearch() } label: {
+            if vm.phase == .searching { ProgressView().tint(.white) }
+            else { Text("Search Flights") }
+        }
+        .buttonStyle(BeaconButtonStyle(enabled: canSearch))
+        .disabled(!canSearch)
+    }
+
+    private var specialOffers: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Popular routes")
-                .font(.niyamiSerif(20, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .padding(.top, 4)
+            HStack {
+                Text("Special offers").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
+                Spacer()
+                Text("See all").font(.niyamiCaption).foregroundStyle(Theme.accent)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
                     ForEach(Self.routes, id: \.to) { r in
-                        Button {
-                            vm.originCode = r.from; vm.destinationCode = r.to
-                            vm.startSearch()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 6) {
-                                    Text(r.from).font(.system(size: 17, weight: .bold))
-                                    Image(systemName: "airplane").font(.system(size: 12)).foregroundStyle(Theme.inkFaint)
-                                    Text(r.to).font(.system(size: 17, weight: .bold))
-                                }
-                                .foregroundStyle(Theme.ink)
-                                Text("from MVR \(r.price)").font(.niyamiCaption).foregroundStyle(Theme.coral)
-                            }
-                            .padding(16)
-                            .background(Theme.surface)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+                        OfferCard(route: r) { vm.originCode = r.from; vm.destinationCode = r.to; vm.startSearch() }
                     }
                 }
             }
             .scrollClipDisabled()
         }
-    }
-
-    private var searchBar: some View {
-        Button { vm.startSearch() } label: {
-            if vm.phase == .searching {
-                ProgressView().tint(.white)
-            } else {
-                Label("Search flights", systemImage: "magnifyingglass")
-            }
-        }
-        .buttonStyle(BeaconButtonStyle(enabled: canSearch))
-        .disabled(!canSearch)
-        .padding(.horizontal, Theme.Metric.gutter)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
     }
 
     private var canSearch: Bool {
@@ -237,14 +214,10 @@ struct SearchView: View {
     @ViewBuilder
     private func sheetContent(_ which: ActiveSheet) -> some View {
         switch which {
-        case .origin:
-            AirportSheet(title: "From", options: vm.origins) { vm.originCode = $0; sheet = nil }
-        case .destination:
-            AirportSheet(title: "To", options: vm.destinations) { vm.destinationCode = $0; sheet = nil }
-        case .passengers:
-            PassengersSheet(passengers: $vm.passengers, nationality: $vm.nationality) { sheet = nil }
-        case .date:
-            DateSheet(date: $vm.departDate) { sheet = nil }
+        case .origin: AirportSheet(title: "From", options: vm.origins) { vm.originCode = $0; sheet = nil }
+        case .destination: AirportSheet(title: "To", options: vm.destinations) { vm.destinationCode = $0; sheet = nil }
+        case .passengers: PassengersSheet(passengers: $vm.passengers, nationality: $vm.nationality) { sheet = nil }
+        case .date: DateSheet(date: $vm.departDate) { sheet = nil }
         }
     }
 
@@ -252,33 +225,77 @@ struct SearchView: View {
 
     private var loading: some View {
         VStack(spacing: 12) {
-            ProgressView().tint(Theme.coral)
+            ProgressView().tint(Theme.accent)
             Text("Connecting to Maldivian…").foregroundStyle(Theme.inkDim)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(SeaBackground())
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(SeaBackground())
     }
 
     private func errorView(_ message: String) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.coral)
+            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.accent)
             Text(message).multilineTextAlignment(.center).foregroundStyle(Theme.inkDim)
-            Button("Try again") { Task { await vm.bootstrap() } }
-                .buttonStyle(BeaconButtonStyle()).fixedSize()
+            Button("Try again") { Task { await vm.bootstrap() } }.buttonStyle(BeaconButtonStyle()).fixedSize()
         }
-        .padding(Theme.Metric.gutter)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(SeaBackground())
+        .padding(Theme.Metric.gutter).frame(maxWidth: .infinity, maxHeight: .infinity).background(SeaBackground())
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d MMM"; return f
+        let f = DateFormatter(); f.dateFormat = "d MMM yyyy"; return f
     }()
 
     private static let routes: [(from: String, to: String, price: String)] = [
-        ("MLE", "GAN", "1,290"), ("MLE", "HAQ", "1,150"),
-        ("MLE", "FVM", "1,420"), ("MLE", "KDO", "990"),
+        ("MLE", "GAN", "1,290"), ("MLE", "HAQ", "1,150"), ("MLE", "FVM", "1,420"),
     ]
+}
+
+// MARK: - Special offer card
+
+private struct OfferCard: View {
+    let route: (from: String, to: String, price: String)
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: [Color(hex: 0x6FA8FF), Color(hex: 0x4B57D6)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "airplane")
+                    .font(.system(size: 64, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.14))
+                    .rotationEffect(.degrees(-20))
+                    .offset(x: 120, y: -20)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Text(route.from).font(.system(size: 22, weight: .heavy))
+                        Image(systemName: "airplane").font(.system(size: 13))
+                        Text(route.to).font(.system(size: 22, weight: .heavy))
+                    }
+                    .foregroundStyle(.white)
+                    Text("from MVR \(route.price)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.white.opacity(0.22)))
+                }
+                .padding(18)
+            }
+            .frame(width: 280, height: 150)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A gentle arc behind the swap button.
+private struct Arc: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: rect.maxY))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY),
+                       control: CGPoint(x: rect.midX, y: -rect.maxY))
+        return p
+    }
 }
 
 // MARK: - Airport picker sheet
@@ -301,9 +318,7 @@ private struct AirportSheet: View {
             List(filtered) { airport in
                 Button { onPick(airport.code) } label: {
                     HStack(spacing: 14) {
-                        Text(airport.code)
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(Theme.ink)
+                        Text(airport.code).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.ink)
                             .frame(width: 44, alignment: .leading)
                         Text(airport.name).foregroundStyle(Theme.ink)
                         Spacer()
@@ -311,8 +326,7 @@ private struct AirportSheet: View {
                 }
             }
             .searchable(text: $query, prompt: "Search airports")
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }
@@ -336,12 +350,10 @@ private struct PassengersSheet: View {
                 }
                 Section("Nationality") {
                     TextField("ISO code (e.g. MV)", text: $nationality)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 }
             }
-            .navigationTitle("Travellers")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Travellers").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium])
@@ -364,10 +376,8 @@ private struct DateSheet: View {
     var body: some View {
         NavigationStack {
             DatePicker("Depart", selection: $date, in: Date()..., displayedComponents: .date)
-                .datePickerStyle(.graphical)
-                .padding()
-                .navigationTitle("Depart")
-                .navigationBarTitleDisplayMode(.inline)
+                .datePickerStyle(.graphical).padding()
+                .navigationTitle("Depart").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium])
