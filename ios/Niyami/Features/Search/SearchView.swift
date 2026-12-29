@@ -172,10 +172,16 @@ struct SearchView: View {
     private func tile(icon: String, value: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.accent)
-                .frame(width: 40, height: 40).background(Circle().fill(Theme.accentWash))
+                .frame(width: 42, height: 42).background(Circle().fill(Theme.accentWash))
             Text(value).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 16).cardStyle(radius: 18)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+        .background(
+            ConcaveCard(cornerRadius: 16)
+                .fill(Theme.surface)
+                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+        )
     }
 
     private var searchButton: some View {
@@ -284,6 +290,43 @@ private struct OfferCard: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A rounded rectangle whose four corners are scooped INWARD (concave) — a bite
+/// taken out of each corner. Each corner is a quarter-circle of `cornerRadius`
+/// centred on the corner vertex, bulging toward the card's interior.
+struct ConcaveCard: Shape {
+    var cornerRadius: CGFloat = 16
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(cornerRadius, min(rect.width, rect.height) / 2)
+        let minX = rect.minX, minY = rect.minY, maxX = rect.maxX, maxY = rect.maxY
+        var p = Path()
+
+        // Top edge (between the two top scoops)
+        p.move(to: CGPoint(x: minX + r, y: minY))
+        p.addLine(to: CGPoint(x: maxX - r, y: minY))
+        // Top-right scoop (centre = top-right corner)
+        p.addArc(center: CGPoint(x: maxX, y: minY), radius: r,
+                 startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
+        // Right edge
+        p.addLine(to: CGPoint(x: maxX, y: maxY - r))
+        // Bottom-right scoop
+        p.addArc(center: CGPoint(x: maxX, y: maxY), radius: r,
+                 startAngle: .degrees(270), endAngle: .degrees(180), clockwise: true)
+        // Bottom edge
+        p.addLine(to: CGPoint(x: minX + r, y: maxY))
+        // Bottom-left scoop
+        p.addArc(center: CGPoint(x: minX, y: maxY), radius: r,
+                 startAngle: .degrees(0), endAngle: .degrees(270), clockwise: true)
+        // Left edge
+        p.addLine(to: CGPoint(x: minX, y: minY + r))
+        // Top-left scoop
+        p.addArc(center: CGPoint(x: minX, y: minY), radius: r,
+                 startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true)
+        p.closeSubpath()
+        return p
     }
 }
 
