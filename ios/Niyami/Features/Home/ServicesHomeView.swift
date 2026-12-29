@@ -7,132 +7,79 @@
 
 import SwiftUI
 
-/// The Niyami hub — the app's entry point. One emphasized action (the live
-/// flight service) set against quiet, deliberately understated alternatives.
+/// The Niyami hub — a warm, editorial travel home. A greeting, a search, the
+/// ways to travel, and a few islands to get you dreaming.
 struct ServicesHomeView: View {
     @State private var showFlights = false
 
-    private var soon: [TravelService] { TravelService.all.filter { $0.status == .soon } }
-
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             SeaBackground()
 
-            GeometryReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        masthead
-                        headline
-                            .padding(.top, 36)
-                        flightsBlock
-                            .padding(.top, 36)
-                        alternatives
-                            .padding(.top, 40)
-                        Spacer(minLength: 32)
-                        footer
-                    }
-                    .frame(minHeight: proxy.size.height, alignment: .top)
-                    .padding(.horizontal, Theme.Metric.gutter)
-                    .padding(.vertical, 12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    greeting
+                    SearchPill { showFlights = true }
+                    ServiceGrid { showFlights = true }
+                    popularIslands
                 }
+                .padding(.horizontal, Theme.Metric.gutter)
+                .padding(.top, 8)
+                .padding(.bottom, 110)   // clear the tab bar
             }
+
+            TabBar()
         }
         .fullScreenCover(isPresented: $showFlights) {
             MaldivianFlightsView()
         }
     }
 
-    private var masthead: some View {
-        Text("niyami")
-            .font(.system(size: 22, weight: .heavy, design: .rounded))
-            .tracking(0.3)
-            .foregroundStyle(Theme.ink)
-    }
+    // MARK: - Greeting
 
-    private var headline: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(greetingText)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.inkDim)
-            Text("Where to today?")
-                .font(.system(size: 38, weight: .bold))
-                .tracking(-0.5)
-                .foregroundStyle(Theme.ink)
-        }
-    }
-
-    // The emphasized action: a flat block with a single beacon marker at its edge.
-    private var flightsBlock: some View {
-        Button { showFlights = true } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Flights")
-                    .font(.system(size: 30, weight: .bold))
-                    .tracking(-0.3)
-                    .foregroundStyle(Theme.ink)
-                Text("Every Maldivian domestic route, booked in the app.")
-                    .font(.system(size: 16, weight: .regular))
+    private var greeting: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(greetingText)
+                    .font(.niyamiCaption)
                     .foregroundStyle(Theme.inkDim)
+                Text("Where to in the Maldives?")
+                    .font(.niyamiDisplay)
+                    .foregroundStyle(Theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Book a flight")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.beacon)
-                    .padding(.top, 6)
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface)
-            .overlay(alignment: .leading) {
-                Rectangle().fill(Theme.beacon).frame(width: 4)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            Spacer()
+            Circle()
+                .fill(Theme.surface)
+                .frame(width: 44, height: 44)
+                .overlay(Image(systemName: "bell").font(.system(size: 17)).foregroundStyle(Theme.ink))
+                .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
         }
-        .buttonStyle(.plain)
     }
 
-    // The quiet alternatives: plain rows, inset hairlines, visibly waiting.
-    private var alternatives: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("More ways to get around")
-                .font(.system(size: 13, weight: .medium))
-                .tracking(0.3)
-                .foregroundStyle(Theme.inkFaint)
-                .padding(.bottom, 8)
+    // MARK: - Popular islands
 
-            ForEach(Array(soon.enumerated()), id: \.element.id) { index, service in
-                if index > 0 {
-                    Rectangle()
-                        .fill(Theme.line)
-                        .frame(height: 1)
-                        .padding(.leading, 40)
-                }
-                HStack(spacing: 16) {
-                    Image(systemName: service.systemImage)
-                        .font(.system(size: 18))
-                        .foregroundStyle(Theme.inkDim)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(service.name)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Theme.inkDim)
-                        Text(service.provider)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.inkFaint)
+    private var popularIslands: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Popular islands")
+                    .font(.niyamiSerif(22, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("See all")
+                    .font(.niyamiCaption)
+                    .foregroundStyle(Theme.coral)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(Island.popular) { island in
+                        DestinationCard(island: island) { showFlights = true }
                     }
-                    Spacer()
-                    Text("Soon")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.inkFaint)
                 }
-                .padding(.vertical, 18)
             }
+            .scrollClipDisabled()
         }
-    }
-
-    private var footer: some View {
-        Text("Your navigator across the Maldives")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Theme.inkFaint)
-            .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private var greetingText: String {
@@ -143,4 +90,215 @@ struct ServicesHomeView: View {
         default: return "Travelling late"
         }
     }
+}
+
+// MARK: - Search
+
+private struct SearchPill: View {
+    let open: () -> Void
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.inkFaint)
+                Text("Search flights & islands")
+                    .font(.niyamiBody)
+                    .foregroundStyle(Theme.inkFaint)
+                Spacer()
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Theme.coral))
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
+            .background(
+                Capsule().fill(Theme.surface)
+                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Service grid
+
+private struct ServiceGrid: View {
+    let openFlights: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(TravelService.all) { service in
+                ServiceTile(service: service) {
+                    if service.status == .live { openFlights() }
+                }
+            }
+            MoreTile()
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous)
+                .fill(Theme.lavender)
+        )
+    }
+}
+
+private struct ServiceTile: View {
+    let service: TravelService
+    let tap: () -> Void
+    private var live: Bool { service.status == .live }
+
+    var body: some View {
+        Button(action: tap) {
+            VStack(spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    Circle()
+                        .fill(Theme.surface)
+                        .frame(width: 54, height: 54)
+                        .overlay(
+                            Image(systemName: service.systemImage)
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(live ? Theme.ink : Theme.inkFaint)
+                        )
+                    if live {
+                        Circle().fill(Theme.coral).frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(Theme.lavender, lineWidth: 2))
+                            .offset(x: 2, y: -2)
+                    }
+                }
+                Text(service.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(live ? Theme.ink : Theme.inkDim)
+            }
+            .frame(maxWidth: .infinity)
+            .opacity(live ? 1 : 0.7)
+        }
+        .buttonStyle(.plain)
+        .disabled(!live)
+    }
+}
+
+private struct MoreTile: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Circle()
+                .fill(Theme.surface)
+                .frame(width: 54, height: 54)
+                .overlay(Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Theme.inkDim))
+            Text("More")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.inkDim)
+        }
+        .frame(maxWidth: .infinity)
+        .opacity(0.7)
+    }
+}
+
+// MARK: - Destination card
+
+private struct DestinationCard: View {
+    let island: Island
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 0) {
+                // Placeholder "photo": a lagoon gradient with a soft horizon.
+                ZStack(alignment: .topLeading) {
+                    LinearGradient(colors: island.palette, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .padding(14)
+                    VStack { Spacer()
+                        HStack { Spacer()
+                            Chip(text: "from MVR \(island.price)", fill: Theme.mint, textColor: Theme.ink)
+                                .padding(10)
+                        }
+                    }
+                }
+                .frame(height: 150)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(island.name)
+                        .font(.niyamiSerif(19, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text(island.region)
+                        .font(.niyamiCaption)
+                        .foregroundStyle(Theme.inkDim)
+                    HStack(spacing: 5) {
+                        Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.coral)
+                        Text(island.rating).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                        Text("· \(island.flight)").font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(14)
+            }
+            .frame(width: 200, alignment: .leading)
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous)
+                    .strokeBorder(Theme.line, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Bottom tab bar (visual)
+
+private struct TabBar: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            tab("house.fill", active: true)
+            tab("map", active: false)
+            tab("suitcase", active: false)
+            tab("person", active: false)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .background(
+            Capsule().fill(Theme.surface)
+                .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
+                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+        )
+        .padding(.bottom, 8)
+    }
+
+    private func tab(_ symbol: String, active: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(active ? .white : Theme.inkDim)
+            .frame(width: 52, height: 52)
+            .background(Circle().fill(active ? Theme.coral : .clear))
+    }
+}
+
+// MARK: - Island data (placeholder content)
+
+struct Island: Identifiable {
+    let id = UUID()
+    let name: String
+    let region: String
+    let price: String
+    let rating: String
+    let flight: String
+    let palette: [Color]
+
+    static let popular: [Island] = [
+        Island(name: "Addu · Gan", region: "Seenu Atoll", price: "1,290", rating: "4.8",
+               flight: "1h 30m", palette: [Color(hex: 0x6FD0E0), Color(hex: 0xBfE9DD)]),
+        Island(name: "Hanimaadhoo", region: "Haa Dhaalu", price: "1,150", rating: "4.7",
+               flight: "1h 10m", palette: [Color(hex: 0x7EC8C0), Color(hex: 0xE7E3C9)]),
+        Island(name: "Fuvahmulah", region: "Gnaviyani", price: "1,420", rating: "4.9",
+               flight: "1h 25m", palette: [Color(hex: 0x5FB9D6), Color(hex: 0xCfE9D2)]),
+        Island(name: "Dharavandhoo", region: "Baa Atoll", price: "990", rating: "4.8",
+               flight: "25m", palette: [Color(hex: 0x86D2C4), Color(hex: 0xF0E4C4)]),
+    ]
 }
