@@ -51,8 +51,8 @@ struct ResultsView: View {
             HStack(spacing: 10) {
                 ForEach(["Stops", "Airlines", "Cabin Class", "Times"], id: \.self) { name in
                     HStack(spacing: 6) {
-                        Text(name).font(.urbanist(14, .medium)).foregroundStyle(Theme.ink)
-                        Image(systemName: "chevron.down").font(.urbanist(11, .bold)).foregroundStyle(Theme.inkDim)
+                        Text(name).font(.app(14, .medium)).foregroundStyle(Theme.ink)
+                        Image(systemName: "chevron.down").font(.app(11, .bold)).foregroundStyle(Theme.inkDim)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Capsule().fill(Theme.surface).overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1)))
@@ -121,15 +121,15 @@ private struct TicketCard: View {
             ZStack {
                 Circle().fill(best ? Color.white.opacity(0.22) : Theme.accentWash).frame(width: 40, height: 40)
                 Image(systemName: "airplane")
-                    .font(.urbanist(16, .semibold))
+                    .font(.app(16, .semibold))
                     .foregroundStyle(best ? .white : Theme.accent)
             }
             Text(option.airline)
-                .font(.urbanist(11, .semibold))
+                .font(.app(11, .semibold))
                 .foregroundStyle(fgDim)
                 .multilineTextAlignment(.center)
             if let seats = option.seatsLeft, seats <= 5 {
-                Text("\(seats) left").font(.urbanist(10, .bold)).foregroundStyle(best ? .white : Theme.accent)
+                Text("\(seats) left").font(.app(10, .bold)).foregroundStyle(best ? .white : Theme.accent)
             }
         }
         .frame(width: 92)
@@ -145,33 +145,33 @@ private struct TicketCard: View {
     private var middle: some View {
         VStack(spacing: 3) {
             Image(systemName: "airplane")
-                .font(.urbanist(13, .semibold))
+                .font(.app(13, .semibold))
                 .foregroundStyle(best ? .white : Theme.accent)
             if !option.duration.isEmpty {
-                Text(option.duration).font(.urbanist(11, .medium)).foregroundStyle(fgDim)
+                Text(option.duration).font(.app(11, .medium)).foregroundStyle(fgDim)
             }
         }
     }
 
     private func time(_ t: String, _ airport: String, align: HorizontalAlignment) -> some View {
         VStack(alignment: align, spacing: 2) {
-            Text(t).font(.urbanist(17, .bold)).foregroundStyle(fg)
-            Text(airport).font(.urbanist(13, .medium)).foregroundStyle(fgDim)
+            Text(t).font(.app(17, .bold)).foregroundStyle(fg)
+            Text(airport).font(.app(13, .medium)).foregroundStyle(fgDim)
         }
     }
 
     private func code(_ c: String, _ city: String, align: HorizontalAlignment) -> some View {
         VStack(alignment: align, spacing: 2) {
-            Text(c).font(.urbanist(24, .bold)).foregroundStyle(fg)
-            Text(city).font(.urbanist(12, .medium)).foregroundStyle(fgDim).lineLimit(1)
+            Text(c).font(.app(24, .bold)).foregroundStyle(fg)
+            Text(city).font(.app(12, .medium)).foregroundStyle(fgDim).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
     }
 
     private func labelled(_ label: String, _ value: String, align: HorizontalAlignment = .leading) -> some View {
         VStack(alignment: align, spacing: 3) {
-            Text(label).font(.urbanist(12, .medium)).foregroundStyle(fgDim)
-            Text(value).font(.urbanist(16, .bold)).foregroundStyle(fg)
+            Text(label).font(.app(12, .medium)).foregroundStyle(fgDim)
+            Text(value).font(.app(16, .bold)).foregroundStyle(fg)
         }
     }
 

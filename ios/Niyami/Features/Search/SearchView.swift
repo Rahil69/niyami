@@ -9,8 +9,10 @@ import SwiftUI
 
 struct SearchView: View {
     @Bindable var vm: BookingViewModel
+    @Bindable private var tickets = TicketStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var sheet: ActiveSheet?
+    @State private var selectedTicket: Ticket?
 
     enum ActiveSheet: Int, Identifiable { case origin, destination, passengers, date; var id: Int { rawValue } }
 
@@ -68,7 +70,7 @@ struct SearchView: View {
                     routeCard
                     optionTiles
                     searchButton
-                    specialOffers
+                    wallet
                 }
                 .padding(.horizontal, Theme.Metric.gutter)
                 .padding(.top, 8)
@@ -76,6 +78,7 @@ struct SearchView: View {
             }
         }
         .sheet(item: $sheet) { sheetContent($0) }
+        .sheet(item: $selectedTicket) { TicketSheet(ticket: $0) }
         .alert("Search", isPresented: .constant(vm.bookingError != nil)) {
             Button("OK") { vm.clearBookingError() }
         } message: { Text(vm.bookingError ?? "") }
@@ -86,8 +89,8 @@ struct SearchView: View {
             ForEach(TravelService.all) { s in
                 let active = s.status == .live
                 HStack(spacing: 8) {
-                    Image(systemName: s.systemImage).font(.urbanist(15, .semibold))
-                    Text(s.name).font(.urbanist(15, .semibold))
+                    Image(systemName: s.systemImage).font(.app(15, .semibold))
+                    Text(s.name).font(.app(15, .semibold))
                 }
                 .foregroundStyle(active ? Theme.ink : Theme.inkFaint)
                 .padding(.horizontal, 18).padding(.vertical, 12)
@@ -116,7 +119,7 @@ struct SearchView: View {
                 let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.urbanist(15, .regular)).foregroundStyle(.white)
+                    .font(.app(15, .regular)).foregroundStyle(.white)
                     .frame(width: 48, height: 48)
                     .background(Circle().fill(Theme.accent))
             }
@@ -137,12 +140,12 @@ struct SearchView: View {
                 .foregroundStyle(Theme.inkFaint.opacity(0.7))
                 .offset(y: 8)
         }
-        .frame(width: 112, height: 22)
+        .frame(width: 140, height: 22)
         .mask(
             LinearGradient(stops: [
                 .init(color: .clear, location: 0),
-                .init(color: .black, location: 0.28),
-                .init(color: .black, location: 0.72),
+                .init(color: .black, location: 0.24),
+                .init(color: .black, location: 0.76),
                 .init(color: .clear, location: 1)
             ], startPoint: .leading, endPoint: .trailing)
         )
@@ -151,7 +154,7 @@ struct SearchView: View {
     private func codeGroup(_ label: String, _ code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(alignment: align, spacing: 8) {
-                Text(label).font(.urbanist(13, .medium)).foregroundStyle(Theme.inkDim)
+                Text(label).font(.app(13, .medium)).foregroundStyle(Theme.inkDim)
                 letterTiles(code)
             }
         }
@@ -163,7 +166,7 @@ struct SearchView: View {
         return HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.urbanist(22, .medium))
+                    .font(.app(22, .medium))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
                     .frame(width: 30, height: 44)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
@@ -190,11 +193,11 @@ struct SearchView: View {
     private func tile(icon: String, value: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.urbanist(19, .light))
+                .font(.app(19, .light))
                 .foregroundStyle(Theme.inkDim)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(Theme.surfaceHi))
-            Text(value).font(.urbanist(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+            Text(value).font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 20)
@@ -210,21 +213,28 @@ struct SearchView: View {
         .disabled(!canSearch)
     }
 
-    private var specialOffers: some View {
+    private var wallet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Special offers").font(.urbanist(20, .bold)).foregroundStyle(Theme.ink)
-                Spacer()
-                Text("See all").font(.niyamiCaption).foregroundStyle(Theme.accent)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(Self.routes, id: \.to) { r in
-                        OfferCard(route: r) { vm.originCode = r.from; vm.destinationCode = r.to; vm.startSearch() }
+            Text("Your tickets").font(.app(20, .bold)).foregroundStyle(Theme.ink)
+            if tickets.tickets.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "ticket").font(.app(28)).foregroundStyle(Theme.inkFaint)
+                    Text("No tickets yet").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
+                    Text("Your booked flights appear here.").font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+                .background(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.surface))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(tickets.tickets) { t in
+                            WalletCard(ticket: t) { selectedTicket = t }
+                        }
                     }
                 }
+                .scrollClipDisabled()
             }
-            .scrollClipDisabled()
         }
     }
 
@@ -266,47 +276,96 @@ struct SearchView: View {
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "d MMM yyyy"; return f
     }()
-
-    private static let routes: [(from: String, to: String, price: String)] = [
-        ("MLE", "GAN", "1,290"), ("MLE", "HAQ", "1,150"), ("MLE", "FVM", "1,420"),
-    ]
 }
 
-// MARK: - Special offer card
+// MARK: - Wallet ticket card
 
-private struct OfferCard: View {
-    let route: (from: String, to: String, price: String)
+private struct WalletCard: View {
+    let ticket: Ticket
     let tap: () -> Void
 
     var body: some View {
         Button(action: tap) {
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(colors: [Color(hex: 0x6FA8FF), Color(hex: 0x4B57D6)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "airplane")
-                    .font(.urbanist(64, .regular))
-                    .foregroundStyle(.white.opacity(0.14))
-                    .rotationEffect(.degrees(-20))
-                    .offset(x: 120, y: -20)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        Text(route.from).font(.urbanist(22, .heavy))
-                        Image(systemName: "airplane").font(.urbanist(13))
-                        Text(route.to).font(.urbanist(22, .heavy))
-                    }
-                    .foregroundStyle(.white)
-                    Text("from MVR \(route.price)")
-                        .font(.urbanist(14, .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(.white.opacity(0.22)))
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text(ticket.airline).font(.app(14, .semibold))
+                    Spacer()
+                    Image(systemName: "airplane").font(.app(14))
                 }
-                .padding(18)
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ticket.origin).font(.app(24, .bold))
+                        Text(ticket.cityFrom).font(.app(11, .medium)).foregroundStyle(.white.opacity(0.75))
+                    }
+                    Spacer()
+                    Image(systemName: "airplane").font(.app(13)).foregroundStyle(.white.opacity(0.8))
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(ticket.destination).font(.app(24, .bold))
+                        Text(ticket.cityTo).font(.app(11, .medium)).foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+                HStack {
+                    walletField("Date", ticket.dateText)
+                    Spacer()
+                    walletField("Ref", ticket.reference, align: .trailing)
+                }
             }
-            .frame(width: 280, height: 150)
+            .foregroundStyle(.white)
+            .padding(18)
+            .frame(width: 290, alignment: .leading)
+            .background(LinearGradient(colors: [Theme.accentSoft1, Theme.accentSoft2],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
             .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    private func walletField(_ label: String, _ value: String, align: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: align, spacing: 2) {
+            Text(label).font(.app(10, .medium)).foregroundStyle(.white.opacity(0.7))
+            Text(value).font(.app(13, .semibold))
+        }
+    }
+}
+
+// MARK: - Ticket detail sheet
+
+private struct TicketSheet: View {
+    let ticket: Ticket
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            SeaBackground()
+            VStack(spacing: 20) {
+                WalletCard(ticket: ticket) {}
+                    .frame(maxWidth: .infinity)
+                    .disabled(true)
+                VStack(spacing: 12) {
+                    detailRow("Passenger fare", ticket.priceText)
+                    Divider()
+                    detailRow("Booking reference", ticket.reference)
+                    Divider()
+                    detailRow("Date", ticket.dateText)
+                }
+                .padding(18)
+                .cardStyle()
+                Spacer()
+                Button("Done") { dismiss() }.buttonStyle(BeaconButtonStyle())
+            }
+            .padding(Theme.Metric.gutter)
+            .padding(.top, 24)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func detailRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(.niyamiBody).foregroundStyle(Theme.inkDim)
+            Spacer()
+            Text(value).font(.app(16, .semibold)).foregroundStyle(Theme.ink)
+        }
     }
 }
 
@@ -379,7 +438,7 @@ private struct AirportSheet: View {
             List(filtered) { airport in
                 Button { onPick(airport.code) } label: {
                     HStack(spacing: 14) {
-                        Text(airport.code).font(.urbanist(15, .bold)).foregroundStyle(Theme.ink)
+                        Text(airport.code).font(.app(15, .bold)).foregroundStyle(Theme.ink)
                             .frame(width: 44, alignment: .leading)
                         Text(airport.name).foregroundStyle(Theme.ink)
                         Spacer()

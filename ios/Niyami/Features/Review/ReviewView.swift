@@ -62,20 +62,20 @@ struct ReviewView: View {
         VStack(spacing: 16) {
             HStack(spacing: 10) {
                 Circle().fill(Theme.coral.opacity(0.14)).frame(width: 34, height: 34)
-                    .overlay(Image(systemName: "airplane").font(.urbanist(15, .semibold)).foregroundStyle(Theme.coral))
+                    .overlay(Image(systemName: "airplane").font(.app(15, .semibold)).foregroundStyle(Theme.coral))
                 Text(vm.selectedFare?.airline ?? "Maldivian")
-                    .font(.urbanist(16, .semibold)).foregroundStyle(Theme.ink)
+                    .font(.app(16, .semibold)).foregroundStyle(Theme.ink)
                 Spacer()
             }
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.selectedFare?.origin ?? "—").font(.urbanist(24, .bold)).foregroundStyle(Theme.ink)
+                    Text(vm.selectedFare?.origin ?? "—").font(.app(24, .bold)).foregroundStyle(Theme.ink)
                     Text(vm.selectedFare?.cityFrom ?? "").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                 }
-                Image(systemName: "airplane").font(.urbanist(14)).foregroundStyle(Theme.inkFaint)
+                Image(systemName: "airplane").font(.app(14)).foregroundStyle(Theme.inkFaint)
                     .frame(maxWidth: .infinity)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(vm.selectedFare?.destination ?? "—").font(.urbanist(24, .bold)).foregroundStyle(Theme.ink)
+                    Text(vm.selectedFare?.destination ?? "—").font(.app(24, .bold)).foregroundStyle(Theme.ink)
                     Text(vm.selectedFare?.cityTo ?? "").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                 }
             }
@@ -84,8 +84,8 @@ struct ReviewView: View {
                 Text("Total").font(.niyamiBody).foregroundStyle(Theme.inkDim)
                 Spacer()
                 HStack(spacing: 4) {
-                    Text(vm.selectedFare?.currency ?? "").font(.urbanist(13, .semibold))
-                    Text(vm.selectedFare?.amountText ?? "—").font(.urbanist(17, .bold))
+                    Text(vm.selectedFare?.currency ?? "").font(.app(13, .semibold))
+                    Text(vm.selectedFare?.amountText ?? "—").font(.app(17, .bold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14).padding(.vertical, 8)
