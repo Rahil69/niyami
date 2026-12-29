@@ -226,7 +226,11 @@ class BookingFlowTest {
             assertEquals("MLE", booking.from)
             assertEquals("GAN", booking.to)
         }
-        ui.onNodeWithText("1 Person").performClick()
+        val date = booking.date.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
+        ui.onNodeWithText(date).performClick()
+        ui.onNodeWithText("Depart").assertExists()
+        ui.onNodeWithText("Done").performClick()
+        ui.onNodeWithText("1 People").performClick()
         ui.onNodeWithContentDescription("Remove Adults").assertIsNotEnabled()
         ui.onNodeWithContentDescription("Add Infants").performClick()
         ui.onNodeWithContentDescription("Add Infants").assertIsNotEnabled()

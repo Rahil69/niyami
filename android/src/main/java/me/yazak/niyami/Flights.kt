@@ -12,11 +12,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 private data class Island(
     val code: String,
@@ -185,7 +188,153 @@ fun Home(open: () -> Unit) {
     }
 }
 
-internal fun Modifier.tileIcon() = size(40.dp).background(Wash, CircleShape).padding(10.dp)
+private object ConcaveCard : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        val r = minOf(with(density) { 16.dp.toPx() }, w / 2, h / 2)
+        return Outline.Generic(
+            Path().apply {
+                moveTo(r, 0f)
+                lineTo(w - r, 0f)
+                arcTo(Rect(w - r, -r, w + r, r), 180f, -90f, false)
+                lineTo(w, h - r)
+                arcTo(Rect(w - r, h - r, w + r, h + r), 270f, -90f, false)
+                lineTo(r, h)
+                arcTo(Rect(-r, h - r, r, h + r), 0f, -90f, false)
+                lineTo(0f, r)
+                arcTo(Rect(-r, -r, r, r), 90f, -90f, false)
+                close()
+            }
+        )
+    }
+}
+
+@Composable
+private fun RouteRow(b: Booking, choose: (String) -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier.fillMaxWidth().padding(horizontal = 64.dp).height(30.dp).offset(y = (-1).dp)
+        ) {
+            val arc =
+                Path().apply {
+                    moveTo(0f, size.height)
+                    quadraticTo(size.width / 2, -size.height * .4f, size.width, size.height)
+                }
+            drawPath(
+                arc,
+                Accent.copy(alpha = .45f),
+                style =
+                    Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect =
+                            PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())),
+                    ),
+            )
+        }
+        Line {
+            listOf(b.from, b.to).forEachIndexed { i, code ->
+                val label = if (i == 0) "From" else "To"
+                if (i == 1) Spacer(Modifier.width(64.dp))
+                Column(
+                    Modifier.weight(1f).clickable { choose(label) },
+                    Arrangement.spacedBy(7.dp),
+                    if (i == 0) Alignment.Start else Alignment.End,
+                ) {
+                    Text(
+                        label,
+                        color = Dim,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Row(
+                        Modifier.widthIn(max = 130.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        code.uppercase().take(3).padEnd(3, '–').forEach {
+                            Box(
+                                Modifier.weight(1f)
+                                    .height(40.dp)
+                                    .background(Color(0xfff3f4f8), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("$it", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text(
+                        b.airports[code] ?: "Choose",
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Faint,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        IconButton(
+            {
+                if (b.from in b.routes[b.to].orEmpty()) {
+                    val temp = b.from
+                    b.from = b.to
+                    b.to = temp
+                }
+            },
+            Modifier.offset(y = (-2).dp).size(56.dp).background(Accent, CircleShape),
+        ) {
+            Icon(Icons.Default.SwapHoriz, "Swap", Modifier.size(22.dp), tint = Paper)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DepartureSheet(b: Booking, close: () -> Unit) {
+    val utc = java.time.ZoneOffset.UTC
+    val today = LocalDate.now()
+    val calendar =
+        rememberDatePickerState(
+            initialSelectedDateMillis = b.date.atStartOfDay(utc).toInstant().toEpochMilli(),
+            selectableDates =
+                remember(today) {
+                    object : SelectableDates {
+                        override fun isSelectableDate(utcTimeMillis: Long) =
+                            utcTimeMillis >= today.atStartOfDay(utc).toInstant().toEpochMilli()
+
+                        override fun isSelectableYear(year: Int) = year >= today.year
+                    }
+                },
+        )
+    LaunchedEffect(calendar.selectedDateMillis) {
+        calendar.selectedDateMillis?.let {
+            b.date = java.time.Instant.ofEpochMilli(it).atZone(utc).toLocalDate()
+            if (b.end < b.date) b.end = b.date
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = close,
+        containerColor = Paper,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Title("Depart", 17)
+                TextButton(close) { Text("Done") }
+            }
+            DatePicker(state = calendar, title = null, headline = null, showModeToggle = false)
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -216,98 +365,49 @@ fun Search(b: Booking) {
                 }
             }
     }
-    Panel {
-        Line {
-            listOf(b.from, b.to).forEachIndexed { i, code ->
-                val label = if (i == 0) "From" else "To"
-                if (i == 1)
-                    Box(Modifier.width(64.dp), contentAlignment = Alignment.Center) {
-                        Canvas(Modifier.size(64.dp, 26.dp)) {
-                            val arc =
-                                Path().apply {
-                                    moveTo(0f, size.height)
-                                    quadraticTo(
-                                        size.width / 2,
-                                        -size.height,
-                                        size.width,
-                                        size.height,
-                                    )
-                                }
-                            drawPath(
-                                arc,
-                                Color(0xffb4b9c4),
-                                style =
-                                    Stroke(
-                                        width = 1.5.dp.toPx(),
-                                        pathEffect =
-                                            PathEffect.dashPathEffect(
-                                                floatArrayOf(4.dp.toPx(), 4.dp.toPx())
-                                            ),
-                                    ),
-                            )
-                        }
-                        IconButton(
-                            {
-                                if (b.from in b.routes[b.to].orEmpty()) {
-                                    val temp = b.from
-                                    b.from = b.to
-                                    b.to = temp
-                                }
-                            },
-                            Modifier.size(42.dp).background(Accent, CircleShape),
-                        ) {
-                            Icon(Icons.Default.SwapHoriz, "Swap", tint = Paper)
-                        }
-                    }
-                Column(
-                    Modifier.weight(1f).clickable { dialog = label },
-                    Arrangement.spacedBy(9.dp),
-                    if (i == 0) Alignment.Start else Alignment.End,
-                ) {
-                    Text(label, color = Dim, fontSize = 13.sp)
-                    Row(
-                        Modifier.widthIn(max = 104.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        code
-                            .ifBlank { "–––" }
-                            .forEach {
-                                Box(
-                                    Modifier.weight(1f)
-                                        .height(40.dp)
-                                        .background(Color(0xfff3f4f8), RoundedCornerShape(8.dp)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        "$it",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Black,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                    }
-                    Text(b.airports[code] ?: "Choose", fontSize = 12.sp, color = Dim, maxLines = 1)
-                }
-            }
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        repeat(3) { i ->
+    RouteRow(b) { dialog = it }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val labels =
+            listOf(
+                if (b.round) "Return" else "One way",
+                "${b.counts.sum()} People",
+                b.date.format(DateTimeFormatter.ofPattern("d MMM yyyy")),
+            )
+        val icons =
+            listOf(Icons.Default.SwapHoriz, Icons.Default.People, Icons.Default.CalendarMonth)
+        labels.forEachIndexed { i, label ->
             Box(
                 Modifier.weight(1f)
-                    .height(102.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(ConcaveCard)
                     .background(Paper)
-                    .then(
-                        if (i == 2) Modifier
-                        else
-                            Modifier.clickable {
-                                if (i == 0) tripMenu = true else dialog = "Travellers"
-                            }
-                    ),
-                Alignment.Center,
+                    .clickable {
+                        when (i) {
+                            0 -> tripMenu = true
+                            1 -> dialog = "Travellers"
+                            else -> dialog = "Depart"
+                        }
+                    }
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center,
             ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        icons[i],
+                        null,
+                        Modifier.size(42.dp).background(Wash, CircleShape).padding(11.dp),
+                        Accent,
+                    )
+                    Text(
+                        label,
+                        fontSize = 14.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
                 if (i == 0)
                     DropdownMenu(tripMenu, { tripMenu = false }) {
                         listOf("One-way", "Return").forEachIndexed { index, title ->
@@ -323,75 +423,52 @@ fun Search(b: Booking) {
                             )
                         }
                     }
-                if (i == 2)
-                    DateButton("", b.date, LocalDate.now()) {
-                        b.date = it
-                        if (b.end < it) b.end = it
-                    }
-                else
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            if (i == 0) Icons.Default.SwapHoriz else Icons.Default.People,
-                            null,
-                            Modifier.tileIcon(),
-                            tint = Accent,
-                        )
-                        Text(
-                            if (i == 1)
-                                (if (b.counts.sum() == 1) "1 Person"
-                                else "${b.counts.sum()} People")
-                            else if (b.round) "Return" else "One way",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
             }
         }
     }
-    if (b.round) DateButton("Return", b.end, b.date) { b.end = it }
     Action("Search Flights", b.to in b.destinations && b.nationality.length == 2) { b.search() }
-    Section("Special offers")
-    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-        islands.take(3).forEach { island ->
-            Box(
-                Modifier.size(210.dp, 130.dp)
-                    .clip(Round)
-                    .background(Brush.linearGradient(listOf(Color(0xff6fa8ff), Accent)))
-                    .clickable {
-                        b.from = "MLE"
-                        b.to = island.code
-                        b.search()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Section("Special offers")
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+            islands.take(3).forEach { island ->
+                Box(
+                    Modifier.size(280.dp, 150.dp)
+                        .clip(Round)
+                        .background(Brush.linearGradient(listOf(Color(0xff6fa8ff), Accent)))
+                        .clickable {
+                            b.from = "MLE"
+                            b.to = island.code
+                            b.search()
+                        }
+                        .padding(15.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Flight,
+                        null,
+                        Modifier.align(Alignment.TopEnd).size(70.dp).rotate(70f),
+                        Paper.copy(alpha = .18f),
+                    )
+                    Column(Modifier.align(Alignment.BottomStart), Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "MLE   ✈   ${island.code}",
+                            color = Paper,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                        Text(
+                            "from MVR ${island.price}",
+                            Modifier.background(Paper.copy(alpha = .22f), CircleShape)
+                                .padding(12.dp, 6.dp),
+                            Paper,
+                            fontSize = 14.sp,
+                        )
                     }
-                    .padding(15.dp)
-            ) {
-                Icon(
-                    Icons.Default.Flight,
-                    null,
-                    Modifier.align(Alignment.TopEnd).size(70.dp).rotate(70f),
-                    Paper.copy(alpha = .18f),
-                )
-                Column(Modifier.align(Alignment.BottomStart), Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "MLE   ✈   ${island.code}",
-                        color = Paper,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black,
-                    )
-                    Text(
-                        "from MVR ${island.price}",
-                        Modifier.background(Paper.copy(alpha = .22f), CircleShape)
-                            .padding(12.dp, 6.dp),
-                        Paper,
-                        fontSize = 14.sp,
-                    )
                 }
             }
         }
     }
-    if (dialog.isNotEmpty())
+    if (dialog == "Depart") DepartureSheet(b) { dialog = "" }
+    else if (dialog.isNotEmpty())
         ModalBottomSheet(
             onDismissRequest = { dialog = "" },
             containerColor = Paper,

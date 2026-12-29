@@ -129,15 +129,7 @@ fun DateButton(
             }
             .show()
     }) {
-        if (label.isEmpty())
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Default.CalendarMonth, null, Modifier.tileIcon())
-                Text(value.format(DateTimeFormatter.ofPattern("dd MMM")), color = Ink)
-            }
-        else Text("$label   ${value.format(DateTimeFormatter.ofPattern("dd MMM yyyy"))}")
+        Text("$label   ${value.format(DateTimeFormatter.ofPattern("dd MMM yyyy"))}")
     }
 }
 
@@ -197,7 +189,13 @@ internal fun App(b: Booking) {
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 20.dp, vertical = 8.dp),
                             verticalArrangement =
-                                Arrangement.spacedBy(if (b.screen == Screen.Home) 24.dp else 16.dp),
+                                Arrangement.spacedBy(
+                                    when (b.screen) {
+                                        Screen.Home -> 24.dp
+                                        Screen.Search -> 22.dp
+                                        else -> 16.dp
+                                    }
+                                ),
                         ) {
                             when (b.screen) {
                                 Screen.Home -> Home { b.open() }
