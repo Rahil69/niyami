@@ -263,7 +263,6 @@ private struct TabBar: View {
         .padding(.vertical, 10)
         .background(
             Capsule().fill(Theme.surface)
-                .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
                 .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
         )
         .padding(.bottom, 8)

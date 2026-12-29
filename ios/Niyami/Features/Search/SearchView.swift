@@ -129,9 +129,7 @@ struct SearchView: View {
             .buttonStyle(.plain)
             .offset(y: -2)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .cardStyle()
+        .padding(.vertical, 4)
     }
 
     private func codeGroup(_ label: String, _ code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
@@ -183,11 +181,7 @@ struct SearchView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
-        .background(
-            ConcaveCard(cornerRadius: 16)
-                .fill(Theme.surface)
-                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
-        )
+        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
     }
 
     private var searchButton: some View {
