@@ -166,6 +166,48 @@ enum RtlReply {
         }.sorted { $0.minutes < $1.minutes }
     }
 
+    // MARK: - Tickets & order
+
+    static func tickets(_ data: [String: Any]) -> Tickets {
+        let types = array(data["products"]).compactMap(obj).compactMap { product -> TicketType? in
+            let byDistance = obj(product["distanceFareComponent"]) ?? [:]
+            let fares = array(byDistance["distanceFareMapping"]).compactMap(obj).compactMap { m -> Fare? in
+                guard let from = str(m, "sourceCode"), let to = str(m, "destinationCode"),
+                      let fare = dbl(m, "fare") else { return nil }
+                return Fare(from: from, to: to, fare: fare)
+            }
+            let fare = dbl(product, "fare")
+            guard fare != nil || !fares.isEmpty, let code = str(product, "code") else { return nil }
+            let places = array(byDistance["islandList"]).compactMap(obj).compactMap { p -> Place? in
+                guard let code = str(p, "code"), let label = str(p, "label") else { return nil }
+                return Place(code: code, name: label.trimmed)
+            }
+            return TicketType(code: code, name: (str(product, "label") ?? "").trimmed,
+                              fare: fare, places: places, fares: fares)
+        }
+        let most = Int(dbl(obj(data["afcConstants"]) ?? [:], "maxNoOfPasngrsPerBooking") ?? 0)
+        return Tickets(maxTickets: most, types: types)
+    }
+
+    /// RTL's booking id, raw (it comes back as a number or a string). Pass this
+    /// same value back when asking for the payment page.
+    static func bookingId(_ data: [String: Any]) -> Any? {
+        guard let v = data["bookingId"], !(v is NSNull) else { return nil }
+        return v
+    }
+
+    static func paymentURL(_ data: [String: Any]) -> String? {
+        guard let url = str(data, "url"), let parsed = URL(string: url),
+              parsed.scheme == "https", !(parsed.host ?? "").isEmpty else { return nil }
+        return url
+    }
+
+    static func stringValue(_ raw: Any?) -> String {
+        if let n = raw as? NSNumber { return n.stringValue }
+        if let s = raw as? String { return s }
+        return raw.map { "\($0)" } ?? ""
+    }
+
     // MARK: - Stops derived from lines
 
     static func stops(of lines: [TransitLine]) -> [Stop] {

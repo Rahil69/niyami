@@ -32,6 +32,9 @@ protocol RtlTransport: Sendable {
     func line(_ id: String) async throws -> LineDetail
     func liveLine(_ id: String) async throws -> LiveLine
     func stop(_ id: String) async throws -> StopBoard
+    func tickets(_ lineId: String) async throws -> Tickets
+    /// Places a REAL order with RTL and returns its BML payment link. Never retried.
+    func buy(_ order: TicketOrder) async throws -> PlacedOrder
 }
 
 actor RtlClient: RtlTransport {
@@ -140,5 +143,35 @@ actor RtlClient: RtlTransport {
             return StopCall(line: line, departures: departures)
         }
         return StopBoard(stop: stop, calls: calls)
+    }
+
+    func tickets(_ lineId: String) async throws -> Tickets {
+        let line = try await findLine(lineId)
+        let body: [String: Any] = ["routeCode": line.code, "deviceType": 1]
+        guard let obj = try await request("/v1/bus/productdetails", body: body) as? [String: Any] else {
+            throw TransportError.unexpected
+        }
+        return RtlReply.tickets(obj)
+    }
+
+    func buy(_ order: TicketOrder) async throws -> PlacedOrder {
+        let line = try await findLine(order.lineId)
+        var booking: [String: Any] = [
+            "routeCode": line.code, "productCode": order.ticketType,
+            "ticketCount": order.count, "email": order.email, "deviceType": 1,
+        ]
+        if let from = order.from, let to = order.to {
+            booking["sourceCode"] = from
+            booking["destinationCode"] = to
+        }
+        guard let b = try await request("/v2/bus/bookticket", body: booking) as? [String: Any],
+              let rawId = RtlReply.bookingId(b) else { throw TransportError.unexpected }
+
+        // A new card that isn't saved — what RTL's site sends for a guest.
+        let payment: [String: Any] = ["bookingId": rawId, "tokenize": 0, "cardId": NSNull(), "paymentType": 1]
+        guard let p = try await request("/v2/bus/payment", body: payment) as? [String: Any],
+              let url = RtlReply.paymentURL(p) else { throw TransportError.unexpected }
+
+        return PlacedOrder(bookingId: RtlReply.stringValue(rawId), paymentURL: url)
     }
 }

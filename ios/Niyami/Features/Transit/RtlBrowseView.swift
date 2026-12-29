@@ -22,6 +22,7 @@ enum RtlBrowseKind {
 enum TransitDestination: Hashable {
     case line(String)
     case stop(String)
+    case ticket(String)
 }
 
 /// Greater Malé — Malé, Hulhumalé and the airport.
@@ -57,6 +58,7 @@ struct RtlBrowseView: View {
                 switch dest {
                 case .line(let id): RtlRouteView(lineId: id)
                 case .stop(let id): RtlStopView(stopId: id)
+                case .ticket(let id): RtlTicketView(lineId: id)
                 }
             }
         }

@@ -115,6 +115,13 @@ struct TicketOrder: Equatable {
     var to: String? = nil
 }
 
+/// A placed (real) RTL order and where it's paid — a BML card link, paid
+/// natively by `BmlCardPayClient`, exactly like a Maldivian flight.
+struct PlacedOrder: Equatable {
+    let bookingId: String
+    let paymentURL: String
+}
+
 // MARK: - Atoll ferry schedules
 
 struct Leg: Codable, Equatable { let from: String; let departs: String; let to: String; let arrives: String }

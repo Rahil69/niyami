@@ -31,6 +31,15 @@ struct RtlRouteView: View {
         .background(SeaBackground())
         .navigationTitle(detail.map { "\($0.line.number) · \($0.line.name)" } ?? "Route")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if detail != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: TransitDestination.ticket(lineId)) {
+                        Label("Buy", systemImage: "ticket")
+                    }
+                }
+            }
+        }
         .task(id: lineId) {
             await loadDetail()
             while !Task.isCancelled {
