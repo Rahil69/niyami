@@ -795,7 +795,7 @@ final class BookingViewModel {
         bookingError = nil
         do {
             // Skip special requests → PURC review. SEATS ARE HELD FROM HERE.
-            try await session.postAction(
+            try await postStep(
                 "AddDynamicCatalogSelectionToTripPlan.action",
                 fields: ["TRANSACTION_ID": "RequestAdditionalInformation",
                          "CONFIRM_SERVICE_SELECTION": "TRUE",
@@ -832,10 +832,15 @@ final class BookingViewModel {
             // BookTripPlan → auto-submits to maldivian.aero/EXTMPI/payment.action.
             // Mark it committed first: it can be sent only once per booking.
             session.markPaymentCommitted()
-            try await session.postActionNavigate("BookTripPlan.action", fields: confirmFields(), charset: true)
-            transactionURL = try await reachBmlGateway(host: bmlHost)
+            if useNativeEngine {
+                // Native (URLSession) hand-off: BookTripPlan → EXTMPI → BML, no WebView.
+                transactionURL = try await session.nativeReachBmlGateway(bookFields: confirmFields(), bmlHost: bmlHost)
+            } else {
+                try await session.postActionNavigate("BookTripPlan.action", fields: confirmFields(), charset: true)
+                transactionURL = try await reachBmlGateway(host: bmlHost)
+            }
             showPayment = false
-        } catch PaymentFlowError.alreadyInProgress {
+        } catch PaymentFlowError.alreadyInProgress, NativePaymentHandoff.HandoffError.paymentInProgress {
             showPayment = false
             booking = false
             bookingError = "A previous payment for this booking is still pending with Bank of Maldives. Wait a few minutes for it to expire, or cancel it in Manage Booking on maldivian.aero, then start a new search (ref \(summary?.recLoc ?? "—"))."
@@ -843,7 +848,15 @@ final class BookingViewModel {
         } catch {
             showPayment = false
             booking = false
-            bookingError = "Couldn't reach the payment page. Your seats may be held — check with Maldivian (ref \(summary?.recLoc ?? "—"))."
+            var detail = ""
+            if case let NativePaymentHandoff.HandoffError.parseFailed(stage, status, bodyStart) = error {
+                detail = "\n[native \(stage) status=\(status): \(bodyStart)]"
+            } else if case let NativePaymentHandoff.HandoffError.noRedirect(stage) = error {
+                detail = "\n[native no redirect at \(stage)]"
+            } else if case let NativePaymentHandoff.HandoffError.transport(message) = error {
+                detail = "\n[native transport: \(message)]"
+            }
+            bookingError = "Couldn't reach the payment page. Your seats may be held — check with Maldivian (ref \(summary?.recLoc ?? "—")).\(detail)"
             return
         }
 

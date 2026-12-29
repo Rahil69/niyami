@@ -379,6 +379,16 @@ final class BookingSession {
         return page
     }
 
+    /// Native (URLSession) BookTripPlan → EXTMPI → BML hand-off. Returns the
+    /// captured BML transaction URL. See `NativePaymentHandoff`.
+    func nativeReachBmlGateway(bookFields: [String: String], bmlHost: String) async throws -> String {
+        let url = await actionURL("BookTripPlan.action", charset: true)
+        let all = await allFields(bookFields)
+        guard let ua = await driver.userAgent() else { throw WebViewDriverError.unexpectedJSResult }
+        let handoff = NativePaymentHandoff(userAgent: ua, cookies: await driver.engineCookies())
+        return try await handoff.reachGateway(bookURL: url, bookFields: all, bmlHost: bmlHost)
+    }
+
     // MARK: - Payment hand-off (human-in-the-loop)
 
     /// Submit the booking confirmation form (BookTripPlan) and wait for the
