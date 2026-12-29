@@ -27,6 +27,7 @@ class BookingFlowTest {
     private var delayConfirmation = false
     private var wantsTap = false
     private var refusesBooking = false
+    private var losesAnswers = false
     private var searchFails = ""
     private lateinit var booking: Booking
 
@@ -57,8 +58,27 @@ class BookingFlowTest {
                         "maldivian.aero" ->
                             if (request.url.path == "/EXTMPI/payment.action")
                                 """
-                            <input type="checkbox" id="terms_agree">
-                            <button id="form-submit" onclick="if(document.querySelector('#terms_agree').checked) location.href='${bank.gateway}'">Continue</button>
+                            <div id="mpi-content" class="invisible">
+                            <form id="form-submit" action="${bank.gateway}?t=x" method="get">
+                              <input type="checkbox" id="terms_agree"><input id="btn-submit" type="submit" value="Proceed to Payment">
+                            </form></div>
+                            <script>
+                            // Like the airline's own: ready late, the first try fails, and it cancels when left open.
+                            setTimeout(() => {
+                              const form = document.querySelector('#form-submit'), button = document.querySelector('#btn-submit');
+                              document.querySelector('#mpi-content').className = '';
+                              let told = 0;
+                              form.addEventListener('submit', e => {
+                                e.preventDefault();
+                                if (!document.querySelector('#terms_agree').checked) return;
+                                button.disabled = true;
+                                setTimeout(() => {
+                                  button.disabled = false;
+                                  if (++told > 1) { form.submit(); setTimeout(() => location.href = 'https://book.maldivian.aero/cancelled', 3000); }
+                                }, 300);
+                              });
+                            }, 1200);
+                            </script>
                         """
                             else
                                 """
@@ -72,7 +92,10 @@ class BookingFlowTest {
                   <input name="cf-turnstile-response" value="${if (wantsTap) "" else "fixture"}">
                 </form></body></html>"""
                         "book.maldivian.aero" ->
-                            if (request.url.path.orEmpty().contains("BookTripPlan.action")) {
+                            if (request.url.path == "/cancelled") {
+                                posts.add("cancelled")
+                                ""
+                            } else if (request.url.path.orEmpty().contains("BookTripPlan.action")) {
                                 posts.add("BookTripPlan")
                                 val sent = URLDecoder.decode(CookieManager.getInstance().getCookie("https://book.maldivian.aero/").orEmpty().substringAfter("niyamitest=").substringBefore(";"), "UTF-8")
                                 check(listOf("PAGE_TICKET=hold", "REC_LOC=TEST01", "PAYMENT_TYPE=EXT").all { it in sent }) { sent }
@@ -190,6 +213,10 @@ class BookingFlowTest {
             booking = remember {
                 val web =
                     object : WebView(ui.activity) {
+                        // As browser 159 does with a question that is open when the page is replaced.
+                        override fun evaluateJavascript(script: String, result: android.webkit.ValueCallback<String>?) =
+                            super.evaluateJavascript(script, if (losesAnswers && "submit()" in script) null else result)
+
                         override fun postUrl(url: String, postData: ByteArray) {
                             // Android does not expose POST bodies to shouldInterceptRequest.
                             // Consume the form locally before a browser request can be sent.
@@ -320,6 +347,15 @@ run {
             assertEquals("Maldivian couldn't search: The system is busy. Try again in a moment.", booking.error)
             assertEquals(Screen.Search, booking.screen)
         }
+    }
+
+    @Test
+    fun anAnswerThatNeverComesDoesNotStopASearch() {
+        losesAnswers = true
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performClick()
+        waitFor("MVR 1,687")
     }
 
     @Test

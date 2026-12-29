@@ -12,16 +12,21 @@ if (engine?.pageId === "PURC" ||
     location.pathname.includes("AddDynamicCatalogSelectionToTripPlan")) return "review";
 
 const terms = document.querySelector("#terms_agree");
-const submit = document.querySelector("#form-submit");
+const pay = document.querySelector("#form-submit");
 if (terms && location.pathname.includes("/EXTMPI/")) {
-  if (!window.niyamiSubmitted) {
+  // #form-submit is the form, which can't be clicked. The page tells the airline first and only then
+  // goes on to the bank, but not until its own script is ready, which is when it shows itself.
+  if (!pay || document.readyState === "loading" || document.querySelector("#mpi-content.invisible")) return "terms loading";
+  const tries = window.niyamiTries || 0;
+  const button = document.querySelector("#btn-submit");
+  // Its button works again when the airline couldn't be told. Nothing is charged here.
+  if (tries < 3 && !(button && button.disabled) && Date.now() - (window.niyamiTried || 0) > 5000) {
+    window.niyamiTries = tries + 1;
+    window.niyamiTried = Date.now();
     if (!terms.checked) terms.click();
-    if (terms.checked && submit && !submit.disabled) {
-      window.niyamiSubmitted = true;
-      submit.click();
-    }
+    pay.requestSubmit();
   }
-  return "terms";
+  return "terms sent " + window.niyamiTries;
 }
 
 // Forward the airline's signed form unchanged. Never submit the booking form.
@@ -34,6 +39,7 @@ if (!window.niyamiSubmitted && location.pathname.includes("/BookTripPlan.action"
   if (form) {
     window.niyamiSubmitted = true;
     form.requestSubmit ? form.requestSubmit() : form.submit();
+    return "forwarding";
   }
 }
 return location.origin === "https://maldivian.aero" ? "airline" : "waiting";

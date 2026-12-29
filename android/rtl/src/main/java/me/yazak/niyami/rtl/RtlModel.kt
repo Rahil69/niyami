@@ -21,10 +21,12 @@ import me.yazak.niyami.rtl.domain.Line
 import me.yazak.niyami.rtl.domain.LngLat
 import me.yazak.niyami.rtl.domain.PassengerError
 import me.yazak.niyami.rtl.domain.SeatsTaken
+import me.yazak.niyami.rtl.domain.Stop
 import me.yazak.niyami.rtl.domain.TicketOrder
 import me.yazak.niyami.rtl.domain.TransportError
 import me.yazak.niyami.rtl.domain.Trip
 import me.yazak.niyami.rtl.domain.island
+import me.yazak.niyami.rtl.domain.metres
 import me.yazak.niyami.rtl.domain.mvr
 import me.yazak.niyami.rtl.domain.priceOf
 
@@ -142,6 +144,13 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
 
     /** The area that is open in each list. Most bus routes are in Malé, so it starts open. */
     val openAreas = mutableStateMapOf<Mode, String?>(Mode.BUSES to CAPITAL)
+    private val placedAreas = mutableSetOf<Mode>()
+
+    /** Opens the list at the island or atoll the visitor is in, once, so that it doesn't undo what they open. */
+    fun openAreaAround(place: LngLat, stops: List<Stop>) {
+        val nearest = stops.minByOrNull { metres(place, it.point) } ?: return
+        if (placedAreas.add(mode)) openAreas[mode] = nearest.area
+    }
 
     // --- Choices ---------------------------------------------------------------------
 

@@ -221,19 +221,7 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
     ) {
         // Keep the same browser attached and laid out while the native flow covers it.
         Column(Modifier.fillMaxSize()) {
-            if (b.browser && !b.committed) QuickCheck(b::back)
-            if (b.browser && b.committed)
-                Line {
-                    Text(
-                        "Secure payment",
-                        Modifier.weight(1f).padding(start = 12.dp),
-                    )
-                    val scope = rememberCoroutineScope()
-                    TextButton({ scope.launch { b.copyDiagnostic(b.engine.pageInfo()) } }) {
-                        Text("Copy page info")
-                    }
-                    TextButton(b::back) { Text("Cancel") }
-                }
+            if (b.browser) QuickCheck(b::back)
             key(b.engine.web) {
             AndroidView(
                 { ctx -> android.widget.FrameLayout(ctx).apply { addView(b.engine.web) } },
