@@ -63,7 +63,7 @@ struct SearchView: View {
         ZStack {
             SeaBackground()
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 16) {
                     serviceTabs
                     routeCard
                     optionTiles
@@ -86,8 +86,8 @@ struct SearchView: View {
             ForEach(TravelService.all) { s in
                 let active = s.status == .live
                 HStack(spacing: 8) {
-                    Image(systemName: s.systemImage).font(.system(size: 15, weight: .semibold))
-                    Text(s.name).font(.system(size: 15, weight: .semibold))
+                    Image(systemName: s.systemImage).font(.urbanist(15, .semibold))
+                    Text(s.name).font(.urbanist(15, .semibold))
                 }
                 .foregroundStyle(active ? Theme.ink : Theme.inkFaint)
                 .padding(.horizontal, 18).padding(.vertical, 12)
@@ -102,18 +102,12 @@ struct SearchView: View {
 
     private var routeCard: some View {
         ZStack {
-            // Dashed flight-path arc sweeping across the gap behind the swap.
-            RouteArc()
-                .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-                .foregroundStyle(Theme.accent.opacity(0.45))
-                .frame(height: 30)
-                .padding(.horizontal, 64)
-                .offset(y: -1)
+            routeLines
 
             HStack(spacing: 0) {
                 codeGroup("From", vm.originCode, align: .leading) { sheet = .origin }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: 64)
+                Color.clear.frame(width: 108)
                 codeGroup("From", vm.destinationCode, align: .trailing) { sheet = .destination }
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -122,36 +116,46 @@ struct SearchView: View {
                 let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 15, weight: .regular)).foregroundStyle(.white)
+                    .font(.urbanist(15, .regular)).foregroundStyle(.white)
                     .frame(width: 48, height: 48)
                     .background(Circle().fill(Theme.accent))
             }
             .buttonStyle(.plain)
-            .offset(y: -2)
         }
-        .padding(.vertical, 22)
+        .padding(.vertical, 18)
+    }
+
+    /// Gray flight path: a dashed arc with a solid line beneath, both fading out
+    /// before they reach the letter tiles.
+    private var routeLines: some View {
+        ZStack {
+            RouteArc()
+                .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                .foregroundStyle(Theme.inkFaint)
+            RouteArc()
+                .stroke(lineWidth: 1.5)
+                .foregroundStyle(Theme.inkFaint.opacity(0.7))
+                .offset(y: 8)
+        }
+        .frame(width: 112, height: 22)
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: 0.28),
+                .init(color: .black, location: 0.72),
+                .init(color: .clear, location: 1)
+            ], startPoint: .leading, endPoint: .trailing)
+        )
     }
 
     private func codeGroup(_ label: String, _ code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(alignment: align, spacing: 8) {
-                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim)
+                Text(label).font(.urbanist(13, .medium)).foregroundStyle(Theme.inkDim)
                 letterTiles(code)
-                Text(cityName(code))
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
             }
         }
         .buttonStyle(.plain)
-    }
-
-    /// Full city name only — drop any trailing "(CODE)" the catalog includes.
-    private func cityName(_ code: String) -> String {
-        guard !code.isEmpty else { return "Choose" }
-        let full = vm.airportName(code)
-        if let paren = full.firstIndex(of: "(") {
-            return String(full[..<paren]).trimmingCharacters(in: .whitespaces)
-        }
-        return full
     }
 
     private func letterTiles(_ code: String) -> some View {
@@ -159,7 +163,7 @@ struct SearchView: View {
         return HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.system(size: 22, weight: .medium))
+                    .font(.urbanist(22, .medium))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
                     .frame(width: 30, height: 44)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
@@ -181,20 +185,19 @@ struct SearchView: View {
                 tile(icon: "calendar", value: Self.dateFmt.string(from: vm.departDate))
             }.buttonStyle(.plain)
         }
-        .padding(.bottom, 22)
     }
 
     private func tile(icon: String, value: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 19, weight: .light))
+                .font(.urbanist(19, .light))
                 .foregroundStyle(Theme.inkDim)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(Theme.surfaceHi))
-            Text(value).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+            Text(value).font(.urbanist(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .padding(.vertical, 20)
         .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
     }
 
@@ -210,7 +213,7 @@ struct SearchView: View {
     private var specialOffers: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Special offers").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
+                Text("Special offers").font(.urbanist(20, .bold)).foregroundStyle(Theme.ink)
                 Spacer()
                 Text("See all").font(.niyamiCaption).foregroundStyle(Theme.accent)
             }
@@ -281,19 +284,19 @@ private struct OfferCard: View {
                 LinearGradient(colors: [Color(hex: 0x6FA8FF), Color(hex: 0x4B57D6)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(systemName: "airplane")
-                    .font(.system(size: 64, weight: .regular))
+                    .font(.urbanist(64, .regular))
                     .foregroundStyle(.white.opacity(0.14))
                     .rotationEffect(.degrees(-20))
                     .offset(x: 120, y: -20)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Text(route.from).font(.system(size: 22, weight: .heavy))
-                        Image(systemName: "airplane").font(.system(size: 13))
-                        Text(route.to).font(.system(size: 22, weight: .heavy))
+                        Text(route.from).font(.urbanist(22, .heavy))
+                        Image(systemName: "airplane").font(.urbanist(13))
+                        Text(route.to).font(.urbanist(22, .heavy))
                     }
                     .foregroundStyle(.white)
                     Text("from MVR \(route.price)")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.urbanist(14, .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(Capsule().fill(.white.opacity(0.22)))
@@ -376,7 +379,7 @@ private struct AirportSheet: View {
             List(filtered) { airport in
                 Button { onPick(airport.code) } label: {
                     HStack(spacing: 14) {
-                        Text(airport.code).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.ink)
+                        Text(airport.code).font(.urbanist(15, .bold)).foregroundStyle(Theme.ink)
                             .frame(width: 44, alignment: .leading)
                         Text(airport.name).foregroundStyle(Theme.ink)
                         Spacer()
