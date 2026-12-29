@@ -3,10 +3,12 @@ package me.yazak.niyami.rtl
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,14 +64,18 @@ data class MapVehicle(
  * does nothing while [on] is false, the map is [covered] or the app is in the background.
  */
 @Composable
-fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: Bounds?, on: Boolean, covered: Boolean): List<MapVehicle> {
+fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: () -> Bounds?, on: Boolean, covered: Boolean): List<MapVehicle> {
     class Known(val asked: Long, val answered: Long?, val vehicles: List<Vehicle>)
 
     val areas = remember(lines) {
         lines.orEmpty().filter { it.service == Service.BUS && it.stops.isNotEmpty() }
             .associate { line -> line.id to boundsOf(line.stops.map { it.point }) }
     }
-    val inView = remember(areas, view) { if (view == null) emptySet() else areas.filterValues { it.touches(view) }.keys.toSet() }
+    val latestView by rememberUpdatedState(view)
+    // Changes with the routes in view, and not with every movement of the map.
+    val inView by remember(areas) {
+        derivedStateOf { latestView()?.let { seen -> areas.filterValues { it.touches(seen) }.keys.toSet() }.orEmpty() }
+    }
     val known = remember { mutableMapOf<String, Known>() }
     var shown by remember { mutableStateOf(emptyMap<String, List<Vehicle>>()) }
     // They hardly ever change, so each is loaded once.

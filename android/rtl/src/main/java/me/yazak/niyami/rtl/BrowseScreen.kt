@@ -115,6 +115,8 @@ fun BrowseScreen(
     liveFerries: List<LiveFerry>,
     sheet: SheetState?,
     onFlights: () -> Unit,
+    /** False while the page still moves in, when only the search can be seen. */
+    settled: Boolean = true,
     onMeasured: (head: Int?, search: Int?) -> Unit = { _, _ -> },
 ) {
     val taxis = model.mode == Mode.TAXIS
@@ -187,11 +189,11 @@ fun BrowseScreen(
                 } else {
                     if (!searching) {
                         item(key = "planner") { Box(Modifier.onSizeChanged { onMeasured(null, it.height) }) { Planner(model, all, stops) } }
-                        item(key = "tickets") { YourTickets(model) }
+                        if (settled) item(key = "tickets") { YourTickets(model) }
                     }
-                    routes(model, all, liveFerries)
+                    if (settled) routes(model, all, liveFerries)
                 }
-                item { Credit() }
+                if (settled) item { Credit() }
             }
         }
     }

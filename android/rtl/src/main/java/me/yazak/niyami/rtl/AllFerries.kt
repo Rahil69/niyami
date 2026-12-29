@@ -3,9 +3,11 @@ package me.yazak.niyami.rtl
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,16 +37,20 @@ fun rememberAllFerries(
     rtl: Transport,
     ferries: List<LiveFerry>,
     lines: List<Line>,
-    view: Bounds?,
+    view: () -> Bounds?,
     on: Boolean,
     covered: Boolean,
 ): List<MapVehicle> {
     class Known(val answered: Long, val boats: List<Vehicle>)
 
-    val inView = remember(ferries, view) {
-        if (view == null) emptyList() else ferries.filter { ferry ->
+    val latestView by rememberUpdatedState(view)
+    val inView by remember(ferries) {
+        derivedStateOf {
+            val seen = latestView() ?: return@derivedStateOf emptyList()
+            ferries.filter { ferry ->
             val points = ferry.stops.mapNotNull { it.point }
-            points.isEmpty() || boundsOf(points).touches(view)
+            points.isEmpty() || boundsOf(points).touches(seen)
+            }
         }
     }
     val known = remember { mutableMapOf<String, Known>() }

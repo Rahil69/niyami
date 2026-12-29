@@ -17,6 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,6 +96,9 @@ data class MapScene(
     val boats: Boolean = false,
     val focus: Focus? = null,
 )
+
+/** What the map shows before it has loaded. */
+internal val SEA = Color(0xFFCDE7E4)
 
 private const val MAP_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
 private val MALE = LatLng(4.1745, 73.5085)
@@ -387,7 +393,7 @@ private fun rememberMapView(onReady: (MapLibreMap) -> Unit): MapView {
         MapLibre.getInstance(context)
         val options = MapLibreMapOptions.createFromAttributes(context)
             .camera(CameraPosition.Builder().target(MALE).zoom(11.0).build())
-            .foregroundLoadColor(0xFFCDE7E4.toInt())
+            .foregroundLoadColor(SEA.toArgb())
             .minZoomPreference(4.0)
             .maxZoomPreference(18.0)
             .rotateGesturesEnabled(false)
@@ -401,6 +407,10 @@ private fun rememberMapView(onReady: (MapLibreMap) -> Unit): MapView {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             // With a keyboard, Android would darken the whole map to show that it has the focus.
             defaultFocusHighlightEnabled = false
+            // Its surface only looks for its size when the window draws, which a quiet page may not do for long.
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) post { rootView.invalidate() }
+            }
             onCreate(null)
             getMapAsync(onReady)
         }
@@ -457,12 +467,15 @@ private suspend fun animateVehicles(
     while (true) {
         // Drawing them takes a lot of power.
         if (hidden()) snapshotFlow(hidden).first { !it }
+        // Asking for frames wakes the phone, so only when there is something to move.
+        if (shown?.isEmpty() == true && vehicles().isEmpty()) snapshotFlow { vehicles().isEmpty() }.first { !it }
+        val pause = (paceOf(vehicles(), followed()) - (System.nanoTime() - drawnAt)) / 1_000_000
+        // Until just before the frame that is wanted.
+        if (pause > 20) delay(pause - 12)
         val nanos = withFrameNanos { it }
         val current = vehicles()
         val target = followed()
-        val inCrowd = target == null && current.any { it.line != null }
-        val wait = if (target != null) 0 else if (inCrowd) CROWD_NANOS else FRAME_NANOS
-        if (nanos - drawnAt < wait) continue
+        if (nanos - drawnAt < paceOf(current, target)) continue
         val passed = (nanos - drawnAt) / 1e9
         drawnAt = nanos
         val time = nanos / 1e9
@@ -517,6 +530,13 @@ private suspend fun animateVehicles(
         }
         style.show(VEHICLES, features)
     }
+}
+
+/** The time between two drawings. */
+private fun paceOf(vehicles: List<MapVehicle>, followed: String?) = when {
+    followed != null -> 0L
+    vehicles.any { it.line != null } -> CROWD_NANOS
+    else -> FRAME_NANOS
 }
 
 private fun Drawn.looksLike(other: Drawn, least: Double) = vehicle.color == other.vehicle.color &&
