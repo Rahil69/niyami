@@ -3,7 +3,12 @@ package me.yazak.niyami.rtl
 import me.yazak.niyami.support.LocalMorph
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -167,9 +172,9 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     val showAll = onMap && model.mode == Mode.BUSES && lineId == null && sailingId == null
     val sheet = rememberSheet()
     val mapCovered = !wide && (!onMap || (screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL))
-    val allBuses = rememberAllBuses(rtl, lines.data, inView, showAll, mapCovered)
+    val allBuses = rememberAllBuses(rtl, lines.data, { inView }, showAll, mapCovered)
     val showFerries = onMap && model.mode == Mode.FERRIES && lineId == null && sailingId == null
-    val allFerries = rememberAllFerries(rtl, liveFerries.data.orEmpty(), lines.data.orEmpty(), inView, showFerries, mapCovered)
+    val allFerries = rememberAllFerries(rtl, liveFerries.data.orEmpty(), lines.data.orEmpty(), { inView }, showFerries, mapCovered)
     val here = (found ?: model.lastPlace)?.takeIf { isServed(it, inMode) }
     LaunchedEffect(here, inMode, model.mode) { here?.let { model.openAreaAround(it, inMode) } }
     val scene = when {
@@ -194,7 +199,9 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                 )
             }
         }
-        else -> remember(inMode, taxis, area, board.data, stopId, lines.data, here, found != null) {
+        else -> {
+            val vehicles = if (showFerries) allFerries else allBuses
+            val still = remember(inMode, taxis, area, board.data, stopId, lines.data, here, found != null) {
             val open = board.data?.stop
             MapScene(
                 stops = if (taxis) emptyList() else inMode.map { MapStop(it.id, stopName(it.service, it.name).name, it.point) },
@@ -206,7 +213,9 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                     else -> areaFocus(area ?: RtlModel.CAPITAL.takeIf { model.mode != Mode.FERRIES }, inMode, lines.data.orEmpty(), model.mode)
                 },
             )
-        }.copy(vehicles = if (showFerries) allFerries else allBuses, boats = showFerries)
+        }
+            remember(still, vehicles, showFerries) { still.copy(vehicles = vehicles, boats = showFerries) }
+        }
     }
     var followed by remember { mutableStateOf<String?>(null) }
     // Opening something else and going to the visitor's location both move the map elsewhere.
@@ -271,13 +280,24 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     val paymentUrl = model.paymentUrl
     // Screen readers should not reach what is behind the payment.
     val behind = if (paymentUrl == null) Modifier else Modifier.clearAndSetSemantics {}
-    val arrival by rememberArrival()
+    val arrival = rememberArrival()
     // Until here the flights still show, and from here the map does.
-    val arrived = arrival >= TURN
+    val arrived by remember(arrival) { derivedStateOf { arrival.value >= TURN } }
+    // What can't be seen yet waits for the move to end, as making it would hold that up.
+    var settled by remember { mutableStateOf(arrival.value == 1f) }
+    var mapReady by remember { mutableStateOf(settled) }
+    LaunchedEffect(arrival) {
+        snapshotFlow { arrival.value }.first { it == 1f }
+        settled = true
+        repeat(2) { withFrameNanos {} }
+        mapReady = true
+    }
     Box(behind.fillMaxSize()) {
         val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
         val map: @Composable (Dp) -> Unit = { covered ->
-            TransitMap(
+            if (!mapReady) {
+                if (arrived) Box(Modifier.fillMaxSize().background(SEA))
+            } else TransitMap(
                 scene,
                 me,
                 covered,
@@ -301,7 +321,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
         }
         if (wide) {
             // Beside the map on wide screens.
-            Row(Modifier.fillMaxSize().graphicsLayer { alpha = arrival }.background(Theme.paper)) {
+            Row(Modifier.fillMaxSize().graphicsLayer { alpha = arrival.value }.background(Theme.paper)) {
                 Column(
                     Modifier
                         .width(360.dp)
@@ -324,9 +344,9 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                 if (onMap && arrived) overlay(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))
             }
             when {
-                home -> HomeSheet(sheet, arrival, onCovered = { dock = it }) { measured ->
+                home -> HomeSheet(sheet, arrival::value, onCovered = { dock = it }) { measured ->
                     saved.SaveableStateProvider("sheet") {
-                        BrowseScreen(model, lines, stops, liveFerries.data.orEmpty(), sheet, onFlights, measured)
+                        BrowseScreen(model, lines, stops, liveFerries.data.orEmpty(), sheet, onFlights, settled, measured)
                     }
                 }
                 onMap -> Column(
@@ -358,7 +378,7 @@ private const val TURN = 0.35f
 @Composable
 private fun HomeSheet(
     sheet: SheetState,
-    arrival: Float,
+    arrival: () -> Float,
     onCovered: (Dp) -> Unit,
     content: @Composable (onMeasured: (Int?, Int?) -> Unit) -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -381,19 +401,19 @@ private fun HomeSheet(
     MapCredit(
         Modifier.padding(horizontal = 12.dp).graphicsLayer {
             translationY = top() - size.height - 8.dp.toPx()
-            alpha = if (sheet.rise == Rise.FULL) 0f else ((arrival - TURN) / (1 - TURN)).coerceIn(0f, 1f)
+            alpha = if (sheet.rise == Rise.FULL) 0f else ((arrival() - TURN) / (1 - TURN)).coerceIn(0f, 1f)
         },
     )
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = top() * ((arrival - TURN) / (1 - TURN)).coerceIn(0f, 1f)
-                alpha = (arrival / TURN).coerceIn(0f, 1f)
-                shape = SheetShape
-                clip = true
+                translationY = top() * ((arrival() - TURN) / (1 - TURN)).coerceIn(0f, 1f)
+                alpha = (arrival() / TURN).coerceIn(0f, 1f)
+                // One shape, which needs no layer to fade.
+                compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            .paperBackground(),
+            .paperBackground(SheetShape),
     )
     Box(
         Modifier
@@ -402,9 +422,7 @@ private fun HomeSheet(
             .height(with(density) { (height - full).toDp() })
             .graphicsLayer {
                 // Gone before the parts that travel pass over it.
-                alpha = ((arrival - .6f) / .4f).coerceIn(0f, 1f)
-                shape = SheetShape
-                clip = true
+                alpha = ((arrival() - .6f) / .4f).coerceIn(0f, 1f)
             },
     ) {
         content { newHead, newSearch ->
@@ -575,14 +593,14 @@ private fun Overlay(me: Me, modifier: Modifier, otherwise: @Composable () -> Uni
             }
         }
         SmallFloatingActionButton(
-            onClick = { if (!me.locating) me.locate() },
+            onClick = { if (!me.searching) me.locate() },
             shape = CircleShape,
             containerColor = Theme.surface,
             contentColor = Theme.ink,
             elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
             modifier = Modifier.border(1.dp, Theme.line, CircleShape),
         ) {
-            if (me.locating) {
+            if (me.searching) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             } else {
                 Icon(Icons.Outlined.MyLocation, stringResource(R.string.show_location))

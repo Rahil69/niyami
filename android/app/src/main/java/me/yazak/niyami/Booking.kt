@@ -271,6 +271,7 @@ class Booking(
                 error = "Those results had expired. Please pick your flight again."
                 return@runStep
             }
+            engine.dropNext()
             selected = fare
             val types = listOf("ADT", "CHD", "INF")
             val labels = listOf("Adult", "Child", "Infant")

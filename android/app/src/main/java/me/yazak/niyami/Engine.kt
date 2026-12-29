@@ -76,6 +76,13 @@ private const val CHECK_LASTS = 285_000L
 private const val RENEW_AFTER = 240_000L
 private const val ANSWER_WITHIN = 4_000L
 
+/** The booking site's pass is renewed when it is used, and asked for again well before it can end. */
+private const val GREETING_LASTS = 600_000L
+
+/** The site answers with a page instead of the script that looks the browser over. */
+private const val LOOKED_OVER =
+    "location.host === 'book.maldivian.aero' && document.readyState === 'complete' && (!!window.pageDefinitionConfig || (!document.scripts.length && !!document.body && !!document.body.innerText.trim()))"
+
 class Engine(
     first: WebView,
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
@@ -83,6 +90,23 @@ class Engine(
     /** Another one after Android has closed it to free memory. */
     var web by mutableStateOf(first)
         private set
+
+    /** Applied to every page the app opens later by itself. Tests put their own airline in it. */
+    internal var dress: (WebView) -> Unit = {}
+
+    /**
+     * The home page for another search, whose check is done while the results of this one are looked at.
+     * Those stay in [web], as booking goes on from there.
+     */
+    var next by mutableStateOf<WebView?>(null)
+        private set
+    private var nextAsked = 0L
+    private var nextFailed = false
+
+    /** A visit to the booking site before the first search. See [greet]. */
+    @Volatile private var greeting: WebView? = null
+    private var greeted = 0L
+    private var cookiesCleared = 0
 
     private val scripts =
         listOf("catalog", "driveForm", "extract", "engineContext", "ajax", "handoff", "book", "check", "onlySearch", "showCheck")
@@ -110,30 +134,35 @@ class Engine(
         prepare(web)
     }
 
-    private fun prepare(web: WebView) {
-        web.settings.apply {
+    private fun prepare(page: WebView) {
+        page.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-        web.webViewClient =
+        CookieManager.getInstance().setAcceptThirdPartyCookies(page, true)
+        page.webViewClient =
             object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val address = request.url.toString()
                     val unused =
                         !request.isForMainFrame &&
-                            ((atHome && isDeadWeight(address)) || (onlyReading && isBookingInterface(address)))
+                            when {
+                                view === greeting -> isBookingInterface(address)
+                                view !== web || atHome -> isDeadWeight(address)
+                                else -> onlyReading && isBookingInterface(address)
+                            }
                     return if (unused) nothing() else null
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    if (view === web) askAgain()
+                    askAgain(view)
                 }
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
-                    if (atHome) view.evaluateJavascript("(function(){${scripts["onlySearch"]}})()", null)
+                    if (view === greeting) return
+                    if (view !== web || atHome) view.evaluateJavascript("(function(){${scripts["onlySearch"]}})()", null)
                     else if (onlyReading) took(url.substringBefore('?').substringBefore(';').substringAfterLast('/'), submitted)
                 }
 
@@ -147,21 +176,22 @@ class Engine(
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
-                    if (request.isForMainFrame) unreachable = true
+                    if (!request.isForMainFrame) return
+                    if (view === web) unreachable = true else if (view === next) nextFailed = true
                 }
 
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
                 ): Boolean {
-                    if (!waitingForBank || !request.isForMainFrame) return false
+                    if (view !== web || !waitingForBank || !request.isForMainFrame) return false
                     val link = request.url.toString().toHttpUrlOrNull() ?: return false
                     if (transactionId(link) == null) return false
                     bankLink = link
                     return true
                 }
             }
-        web.webChromeClient =
+        page.webChromeClient =
             object : WebChromeClient() {
                 override fun onJsBeforeUnload(
                     view: WebView,
@@ -206,19 +236,116 @@ class Engine(
 
     /** Gives back the memory of the airline's page, which is more than the rest of the app takes. */
     suspend fun release() {
+        dropNext()
         delay(letGoUntil - now())
         if (web.url == null || web.url == "about:blank") return
         web.onResume()
         web.stopLoading()
         askedHome = 0
         web.loadUrl("about:blank")
+        // Even an empty page wakes the phone for every frame until it is paused.
+        delay(1_500)
+        web.onPause()
     }
 
     /** Loads the home page ahead of a search, so that its check is done by then. */
     suspend fun warm() {
+        takeNext()
         web.onResume()
         delay(letGoUntil - now())
         if (!atHome || unreachable || now() - askedHome > RENEW_AFTER) loadHome()
+    }
+
+    private fun open() = WebView(web.context).also {
+        prepare(it)
+        it.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        it.isFocusable = false
+        dress(it)
+    }
+
+    private fun close(page: WebView) {
+        (page.parent as? android.view.ViewGroup)?.removeView(page)
+        page.destroy()
+    }
+
+    /**
+     * The booking site looks a new browser over before it answers, which took phones 4 to 6 seconds of
+     * the first search. This lets it do so while a flight is being chosen. Its pass is an ordinary cookie.
+     */
+    suspend fun greet() {
+        if (!native || greeting != null || (greeted != 0L && now() - greeted < GREETING_LASTS)) return
+        val start = now()
+        val page = open()
+        greeting = page
+        try {
+            withTimeoutOrNull(30_000) {
+                var cookies = -1
+                do {
+                    // Without its cookies the visit counts for nothing.
+                    if (cookies != cookiesCleared) page.loadUrl("$base/Override.action")
+                    cookies = cookiesCleared
+                    delay(300)
+                } while (js(LOOKED_OVER, page) != "true" || cookies != cookiesCleared)
+                greeted = now()
+                took("greeting", start)
+            }
+        } finally {
+            greeting = null
+            close(page)
+        }
+    }
+
+    /** Gets the check of another search done while the results of this one are looked at. */
+    suspend fun readyNext() {
+        if (!native) return
+        if (nextFailed || now() - nextAsked > RENEW_AFTER) dropNext()
+        val page = next ?: open().also {
+            nextFailed = false
+            nextAsked = now()
+            next = it
+            it.loadUrl(home)
+        }
+        page.onResume()
+        // The page of the results works on, which would slow this one. Every step wakes it again.
+        rest()
+        checking = true
+        try {
+            withTimeoutOrNull(60_000) {
+                while (next === page && !checkState(page).optBoolean("passed")) delay(500)
+                if (next === page) took("next check", nextAsked)
+            }
+        } finally {
+            checking = false
+        }
+        if (next === page) page.onPause()
+    }
+
+    /** Gives back its memory once a flight is chosen. */
+    fun dropNext() {
+        val page = next ?: return
+        next = null
+        close(page)
+    }
+
+    /** Leaves the results for the home page that was made ready, if there is one. */
+    private fun takeNext() {
+        val page = next ?: return
+        if (nextFailed || now() - nextAsked > RENEW_AFTER || now() < letGoUntil) return dropNext()
+        val old = web
+        next = null
+        web = page
+        askedHome = nextAsked
+        onlyReading = false
+        unreachable = false
+        wantsPerson = false
+        page.onResume()
+        askAgain(old)
+        close(old)
+    }
+
+    fun close() {
+        dropNext()
+        web.destroy()
     }
 
     /** The page's check is on its way. It only finishes while Android counts the page as visible. */
@@ -233,7 +360,7 @@ class Engine(
         checking = true
         try {
             wantsPerson = false
-            wantsPerson = withTimeoutOrNull(90_000) { while (!checkState().optBoolean("passed")) delay(500) } == null
+            ahead { wantsPerson = withTimeoutOrNull(90_000) { while (!checkState().optBoolean("passed")) delay(500) } == null }
         } finally {
             checking = false
         }
@@ -272,39 +399,46 @@ class Engine(
     }
 
     /** Those waiting for an answer of the page, which never comes once Android has closed it. */
-    private val waiting = mutableSetOf<CancellableContinuation<String>>()
+    private val waiting = mutableMapOf<CancellableContinuation<String>, WebView>()
 
     /**
      * Asks the page. It says nothing when it is replaced before it could answer: newer versions of the
      * browser then never call back, so whoever polls must be able to ask the next page.
      */
-    private suspend fun js(code: String): String = withTimeoutOrNull(ANSWER_WITHIN) { ask(code) }.orEmpty()
+    private suspend fun js(code: String, page: WebView = web): String = withTimeoutOrNull(ANSWER_WITHIN) { ask(code, page) }.orEmpty()
 
-    private suspend fun ask(code: String): String = suspendCancellableCoroutine { c ->
-        waiting += c
+    private suspend fun ask(code: String, page: WebView): String = suspendCancellableCoroutine { c ->
+        waiting[c] = page
         c.invokeOnCancellation { waiting -= c }
-        web.evaluateJavascript(code) { raw ->
-            if (waiting.remove(c)) c.resume(if (raw == null || raw == "null") "" else JSONArray("[$raw]").optString(0))
+        page.evaluateJavascript(code) { raw ->
+            if (waiting.remove(c) != null) c.resume(if (raw == null || raw == "null") "" else JSONArray("[$raw]").optString(0))
         }
     }
 
-    private fun askAgain() {
-        val left = waiting.toList()
-        waiting.clear()
-        left.forEach { it.resume("") }
+    private fun askAgain(page: WebView = web) = askers(page).forEach { it.resume("") }
+
+    private fun askers(page: WebView) = waiting.filterValues { it === page }.keys.toList().onEach { waiting.remove(it) }
+
+    /** For what is done ahead: when it fails, the search does it after all. */
+    private suspend fun ahead(work: suspend () -> Unit) {
+        try {
+            work()
+        } catch (e: IllegalStateException) {
+            if (e is CancellationException) throw e
+        }
     }
 
     /** Without this, Android would close the whole app with the page. */
     internal fun replace(gone: WebView) {
+        if (gone !== web) askAgain(gone)
+        if (gone === next) return dropNext()
         if (gone !== web) return
         val context = gone.context
         (gone.parent as? android.view.ViewGroup)?.removeView(gone)
         gone.destroy()
         askedHome = 0
-        web = WebView(context).also(::prepare)
-        val left = waiting.toList()
-        waiting.clear()
-        left.forEach {
+        web = WebView(context).also(::prepare).also(dress)
+        askers(gone).forEach {
             it.resumeWithException(IllegalStateException("Your phone ran low on memory and closed Maldivian's page. Try again."))
         }
     }
@@ -326,6 +460,8 @@ class Engine(
             suspendCancellableCoroutine<Unit> { c ->
                 CookieManager.getInstance().removeAllCookies { c.resume(Unit) }
             }
+            greeted = 0
+            cookiesCleared++
             loadHome()
         }
         openHome()
@@ -338,7 +474,7 @@ class Engine(
     }
 
     /** What the site's own Cloudflare check has come to. */
-    private suspend fun checkState() = js("(function(){${scripts.getValue("check")}})()").let {
+    private suspend fun checkState(page: WebView = web) = js("(function(){${scripts.getValue("check")}})()", page).let {
         if (it.startsWith("{")) JSONObject(it) else JSONObject()
     }
 
@@ -416,6 +552,7 @@ class Engine(
     /** [reveal] shows only the check itself, and only when it wants a tap. */
     suspend fun search(args: Map<String, String>, reveal: (Boolean) -> Unit) {
         val start = now()
+        takeNext()
         openHome()
         took("home page", start)
         var found = checkPasses(args, if (wantsPerson) 3_000 else 30_000) && submitSearch()

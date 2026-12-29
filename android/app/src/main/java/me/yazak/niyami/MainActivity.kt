@@ -28,11 +28,11 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(androidx.activity.SystemBarStyle.light(0, 0))
+        // The app draws its own over all of it.
+        window.setBackgroundDrawable(null)
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -74,7 +76,7 @@ class MainActivity : ComponentActivity() {
                 b.engine.web.isFocusable = b.browser
                 b.engine.web.isFocusableInTouchMode = b.browser
             }
-            DisposableEffect(b) { onDispose { b.engine.web.destroy() } }
+            DisposableEffect(b) { onDispose { b.engine.close() } }
             MaterialTheme(
                 colorScheme = lightColorScheme(primary = Accent, onSurface = Ink, surface = Paper),
                 typography = NiyamiTypography,
@@ -179,18 +181,36 @@ fun DateButton(
     }
 }
 
+/** How long the airline's page is kept while another service is open. */
+internal var keepsPageFor = 45_000L
+
 /**
  * The airline's page takes more memory than all the rest, so it is only kept while it can be needed.
  * It is never touched while a search, booking or payment is going on.
  */
 @Composable
 private fun SaveBrowser(b: Booking, shown: Boolean) {
+    // A visit that has begun still helps the search that was just started.
+    val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(b, b.idle, b.engine.web, shown, lifecycle) {
+    val choosing = b.screen == Screen.Results && b.busy.isEmpty()
+    LaunchedEffect(b, b.idle, choosing, b.engine.web, shown, lifecycle) {
+        if (choosing && shown)
+            lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().collectLatest { onScreen ->
+                // After the results have been drawn.
+                delay(700)
+                if (onScreen) b.engine.readyNext()
+            }
         if (!b.idle) return@LaunchedEffect
-        if (!shown) return@LaunchedEffect b.engine.release()
+        if (!shown) {
+            // Whoever looks at the buses for a moment finds the flights ready.
+            b.engine.rest()
+            delay(keepsPageFor)
+            return@LaunchedEffect b.engine.release()
+        }
         lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().collectLatest { onScreen ->
             if (onScreen) {
+                scope.launch { b.engine.greet() }
                 // Nobody chooses a flight for longer than this without a pause.
                 repeat(4) { round ->
                     b.engine.warm()
@@ -222,16 +242,19 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
         // Keep the same browser attached and laid out while the native flow covers it.
         Column(Modifier.fillMaxSize()) {
             if (b.browser) QuickCheck(b::back)
-            key(b.engine.web) {
-            AndroidView(
-                { ctx -> android.widget.FrameLayout(ctx).apply { addView(b.engine.web) } },
-                Modifier.fillMaxSize(),
-                update = {
-                    // A hidden page is slowed down, and then the airline's check can't finish.
-                    it.visibility =
-                        if (b.browser || b.busy.isNotEmpty() || b.engine.checking) android.view.View.VISIBLE else android.view.View.INVISIBLE
-                },
-            )
+            Box(Modifier.fillMaxSize()) {
+                val next = b.engine.next
+                for (page in listOfNotNull(b.engine.web, next)) key(page) {
+                    AndroidView(
+                        { ctx -> android.widget.FrameLayout(ctx).apply { addView(page) } },
+                        Modifier.fillMaxSize(),
+                        update = {
+                            // A hidden page is slowed down, and then the airline's check can't finish.
+                            val used = if (page === next) b.engine.checking else b.browser || b.busy.isNotEmpty() || (b.engine.checking && next == null)
+                            it.visibility = if (used) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                        },
+                    )
+                }
             }
         }
         if (!b.browser)

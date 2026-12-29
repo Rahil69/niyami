@@ -233,6 +233,7 @@ run {
                 navigation = web.webViewClient
                 engine.native = !webMode
                 engine.web.webViewClient = browser
+                engine.dress = { it.webViewClient = browser }
                 Booking(
                     engine,
                     scope,
@@ -263,6 +264,7 @@ run {
 
     @org.junit.After
     fun cleanup() {
+        keepsPageFor = 45_000
         java.io.File(ui.activity.filesDir, airportsFile).delete()
         ui.activity.noBackupFilesDir.resolve(profileFile).delete()
         ui.activity.noBackupFilesDir.resolve("$profileFile-flights").delete()
@@ -312,6 +314,7 @@ run {
 
     @Test
     fun theAirlinePageIsUnloadedOnOtherPagesAndASearchStillWorks() {
+        keepsPageFor = 500
         launch()
         waitFor("Search Flights")
         fun url() = ui.runOnUiThread<String?> { booking.engine.web.url }
@@ -330,6 +333,31 @@ run {
         ui.runOnUiThread { shown = false }
         ui.waitForIdle()
         assertTrue(url().orEmpty(), !url().orEmpty().startsWith("about:"))
+    }
+
+    @Test
+    fun anotherSearchIsReadyWhileTheResultsShow() {
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        val results = booking.engine.web
+        ui.waitUntil(15000) { booking.engine.next != null && !booking.engine.checking }
+        val ready = booking.engine.next
+        // Booking goes on from the page of the results.
+        assertTrue(booking.engine.web === results)
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Search Flights")
+        ui.waitUntil(15000) { booking.engine.web === ready && booking.engine.next == null }
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        // Once a flight is chosen, there is nothing to get ready for.
+        ui.waitUntil(15000) { booking.engine.next != null }
+        ui.onNodeWithText("Economy").performScrollTo()
+        ui.runOnUiThread { booking.select(booking.offers.first()) }
+        ui.waitUntil(15000) { booking.screen == Screen.Details || booking.error.isNotBlank() }
+        assertEquals("", booking.error)
+        assertEquals(null, booking.engine.next)
     }
 
     @Test
@@ -369,6 +397,23 @@ run {
         ui.waitUntil(15000) { booking.engine.web !== first }
         ui.onNodeWithText("Search Flights").assertExists()
         assertEquals("", booking.error)
+    }
+
+    @Test
+    fun theAppOutlivesThePagesItOpenedAhead() {
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        ui.waitUntil(15000) { booking.engine.next != null }
+        // All pages share one process, so they go together.
+        val ahead = booking.engine.next!!
+        ui.runOnUiThread { ahead.loadUrl("chrome://crash") }
+        ui.waitUntil(20000) { booking.engine.next !== ahead }
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
     }
 
     @Test

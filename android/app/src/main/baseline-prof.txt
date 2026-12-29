@@ -1,0 +1,5 @@
+# Compiled when the app is installed, so that it is quick from the start.
+HSPLme/yazak/niyami/**;->**(**)**
+Lme/yazak/niyami/**;
+HPLorg/maplibre/android/**;->**(**)**
+Lorg/maplibre/android/**;

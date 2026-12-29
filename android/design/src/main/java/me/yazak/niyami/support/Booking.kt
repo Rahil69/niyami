@@ -43,14 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -178,17 +175,8 @@ private fun End(end: TripEnd, side: Alignment.Horizontal, modifier: Modifier) = 
 
 /** A dashed arc over a solid one. Both fade out before they reach the tiles. */
 @Composable
-private fun RouteLines(modifier: Modifier) = Canvas(
-    modifier
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            drawRect(
-                Brush.horizontalGradient(0f to Color.Transparent, .24f to Color.Black, .76f to Color.Black, 1f to Color.Transparent),
-                blendMode = BlendMode.DstIn,
-            )
-        },
-) {
+private fun RouteLines(modifier: Modifier) = Canvas(modifier) {
+    fun faded(color: Color) = Brush.horizontalGradient(0f to color.copy(alpha = 0f), .24f to color, .76f to color, 1f to color.copy(alpha = 0f))
     val foot = 22.dp.toPx()
     val arc = Path().apply {
         moveTo(0f, foot)
@@ -196,8 +184,8 @@ private fun RouteLines(modifier: Modifier) = Canvas(
     }
     val width = 1.5.dp.toPx()
     val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx()))
-    drawPath(arc, Theme.inkFaint, style = Stroke(width, pathEffect = dash))
-    translate(top = 8.dp.toPx()) { drawPath(arc, Theme.inkFaint.copy(alpha = .7f), style = Stroke(width)) }
+    drawPath(arc, faded(Theme.inkFaint), style = Stroke(width, pathEffect = dash))
+    translate(top = 8.dp.toPx()) { drawPath(arc, faded(Theme.inkFaint.copy(alpha = .7f)), style = Stroke(width)) }
 }
 
 /** Up to three [OptionTile]s side by side, all as tall as the tallest. */
