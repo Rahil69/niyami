@@ -110,11 +110,8 @@ struct BeaconButtonStyle: ButtonStyle {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(enabled ? .white : Theme.inkFaint)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 17)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(enabled ? Theme.accent : Theme.surfaceHi)
-            )
+            .padding(.vertical, 18)
+            .background(Capsule().fill(enabled ? Theme.accent : Theme.surfaceHi))
             .opacity(configuration.isPressed ? 0.9 : 1)
     }
 }
