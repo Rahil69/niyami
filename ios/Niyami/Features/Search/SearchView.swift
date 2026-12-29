@@ -9,6 +9,7 @@ import SwiftUI
 
 struct SearchView: View {
     @Bindable var vm: BookingViewModel
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack(path: $vm.path) {
@@ -22,6 +23,13 @@ struct SearchView: View {
             .navigationTitle("Book a flight")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label("Home", systemImage: "chevron.left")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
