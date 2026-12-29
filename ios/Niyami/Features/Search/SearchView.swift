@@ -18,21 +18,8 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack(path: $vm.path) {
-            VStack(spacing: 0) {
-                ServiceTabBar(selection: $service)
-                    .padding(.horizontal, Theme.Metric.gutter)
-                    .padding(.vertical, 8)
-                switch vm.phase {
-                case .loading: loading
-                case .error(let message): errorView(message)
-                default: searchForm
-                }
-            }
-            .background(SeaBackground())
-            .navigationTitle("Book a flight")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+            VStack(spacing: 10) {
+                NiyamiHeader {
                     Menu {
                         Button { Task { await vm.resetBrowser() } } label: {
                             Label("Reset browser (clear cookies)", systemImage: "arrow.clockwise")
@@ -45,9 +32,18 @@ struct SearchView: View {
                                 Label("Native engine (fare + passenger)", systemImage: "bolt")
                             }
                         }
-                    } label: { Image(systemName: "ellipsis") }
+                    } label: { HeaderCircle(system: "ellipsis") }
+                }
+                ServiceTabBar(selection: $service)
+                    .padding(.horizontal, Theme.Metric.gutter)
+                switch vm.phase {
+                case .loading: loading
+                case .error(let message): errorView(message)
+                default: searchForm
                 }
             }
+            .background(SeaBackground())
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: BookingViewModel.Route.self) { route in
                 switch route {
                 case .results: ResultsView(vm: vm)

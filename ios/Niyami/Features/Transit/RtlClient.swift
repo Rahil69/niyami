@@ -29,6 +29,7 @@ enum TransportError: LocalizedError, Equatable {
 /// so they never hit the live backend.
 protocol RtlTransport: Sendable {
     func busLines() async throws -> [TransitLine]
+    func ferryLines() async throws -> [TransitLine]
     func line(_ id: String) async throws -> LineDetail
     func liveLine(_ id: String) async throws -> LiveLine
     func stop(_ id: String) async throws -> StopBoard
@@ -44,6 +45,7 @@ actor RtlClient: RtlTransport {
     private let session: URLSession
 
     private var linesCache: (value: [TransitLine], at: Date)?
+    private var ferryCache: (value: [TransitLine], at: Date)?
     private static let linesTTL: TimeInterval = 120
 
     init() {
@@ -92,15 +94,25 @@ actor RtlClient: RtlTransport {
         return lines
     }
 
+    func ferryLines() async throws -> [TransitLine] {
+        if let c = ferryCache, Date().timeIntervalSince(c.at) < Self.linesTTL { return c.value }
+        let root = try await request("/v1/vessel/routedetails")
+        let lines = RtlReply.harbourFerries(root)
+        ferryCache = (lines, Date())
+        return lines
+    }
+
     private func findLine(_ id: String) async throws -> TransitLine {
-        guard let line = try await busLines().first(where: { $0.id == id }) else { throw TransportError.noRoute }
+        let pool = id.hasPrefix("harbour-ferry-") ? try await ferryLines() : try await busLines()
+        guard let line = pool.first(where: { $0.id == id }) else { throw TransportError.noRoute }
         return line
     }
 
     func line(_ id: String) async throws -> LineDetail {
         let line = try await findLine(id)
         var segments: [[LngLat]] = []
-        if let shape = try? await request("/v2/bus/roadshape", body: ["routeCode": line.code]) as? [String: Any] {
+        if line.service == .bus,
+           let shape = try? await request("/v2/bus/roadshape", body: ["routeCode": line.code]) as? [String: Any] {
             segments = RtlReply.shape(shape)
         }
         if segments.isEmpty {

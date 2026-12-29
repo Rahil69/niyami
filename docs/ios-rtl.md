@@ -7,20 +7,34 @@ Android app to iOS.
 ## App shape
 
 The app opens straight onto **Maldivian flight search** — that is page one.
-A persistent bar at the top of every page switches services:
+Every page wears the FLYORA-style **niyami header** (menu · logo + wordmark ·
+bell/⋯) instead of a title bar. A persistent bar below it switches **three**
+services:
 
 ```
-Flights        Bus          Ferry        Taxi
-(Maldivian)    (RTL)        (RTL)        (placeholder)
+Flights            RTL                      Taxi
+(Maldivian)        (Bus / Ferry switch)     (placeholder)
 ```
 
 There is no separate hub screen. The old `ServicesHomeView` was removed; the
 flight search is the home.
 
-- **Flights** — Maldivian's search → book → pay flow (unchanged).
-- **Bus / Ferry** — RTL, ported from Android (in progress; see Stages).
-- **Taxi** — a plain placeholder. No taxi operator (Avas, …) is connected yet,
-  and the page says so.
+- **Flights** — Maldivian's search → book → pay flow.
+- **RTL** — opens a hub (`RtlHubView`) with a **Bus / Ferry** segmented switch.
+  Each is a flight-page-style landing: header, the service bar, the switch, then
+  **routes near you** on the canvas, with the live map revealed on scroll.
+- **Taxi** — a plain placeholder. No taxi operator (Avas, …) is connected yet.
+
+## Map & location
+
+The map is **MapLibre GL Native** rendering **OpenFreeMap**'s `positron`
+OpenMapTiles/OSM **vector** style — keyless, smooth, custom-styleable
+(`TransitMapView`). `LocationProvider` supplies the device location (permission
+string in the build settings). The bus landing centres and deep-zooms on the
+user, filters routes to those **near you** (`RtlStore.routesNear`), shows live
+buses as pins and highlights the **nearest bus** with a summary card. Ferry does
+the same route filtering and shows the terminals; live ferry positions (atoll
+GPS only) are a later add.
 
 ### Why the flight page stays mounted
 
@@ -104,7 +118,9 @@ shared Bank of Maldives card client (`BmlCardPayClient`, already on iOS).
       behind an explicit confirmation, then pay by card **natively through the
       same `BmlCardPayClient`** the Maldivian flight uses (no webview; 3-D Secure
       OTP in a sheet). RTL emails the ticket + QR to the buyer.
-- [ ] **4 — Ferry.** `ferrySchedules`/`liveFerries`/`track`, plus
+- [x] **4a — Ferry browse.** Harbour ferries (`/v1/vessel/routedetails`) under
+      the RTL hub's Ferry switch: routes near you + the terminals on the map.
+- [ ] **4b — Ferry booking.** Atoll `ferrySchedules`/`liveFerries`/`track`, plus
       `FerryBooking`: journeys, seat selection, hold, passenger check, pay.
 - [ ] **5 — Wallet.** Saved RTL tickets with QR codes, alongside flight tickets.
 
