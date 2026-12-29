@@ -39,7 +39,7 @@ struct RtlBrowseView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                Map(initialPosition: .region(maleRegion)).ignoresSafeArea()
+                TransitMapView(center: maleRegion.center, zoom: 12).ignoresSafeArea()
 
                 LinearGradient(colors: [Theme.canvas.opacity(0.95), .clear],
                                startPoint: .top, endPoint: .bottom)
