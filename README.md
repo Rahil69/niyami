@@ -24,9 +24,9 @@ ios/                       Native iOS app (SwiftUI)
     Support/               DriverWebView, shared chrome
     Features/              Search · Results · Passengers · Review · Confirmation
 android/                   Native Android app (Kotlin and Jetpack Compose)
-  app/                     Flights, the home screen and flights' card payment
+  app/                     Flights, the start page and flights' card payment
   design/                  Colours, type and parts shared by every screen
-  pay/                     Card payment through Bank of Maldives, used by RTL
+  pay/                     Card payment through Bank of Maldives, used by both
   rtl/                     RTL's buses and ferries: screens, data and domain
   README.md                Android layout, flow and what has been tested
 docs/                      Reverse-engineered engine/payment flow (the spec)

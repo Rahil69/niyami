@@ -1,7 +1,14 @@
 // This runs only after explicit review and hold confirmation.
 if (!["https://book.maldivian.aero", "https://maldivian.aero"].includes(location.origin)) return "other";
 if (/already in progress|already processing/i.test(document.body?.innerText || "")) return "pending";
-if (window.pageDefinitionConfig?.pageId === "PURC" ||
+const engine = window.pageDefinitionConfig;
+// An engine page in answer to the booking means that it wasn't taken. Its errors say why.
+if (engine?.pageId && location.pathname.includes("/BookTripPlan.action")) {
+  const errors = engine.pageData?.errorList?.globalErrors || {};
+  const said = ["E", "F"].flatMap(k => errors[k] || []).map(e => e?.localizedMessage || e?.message || "").filter(Boolean);
+  return "refused " + said.join(" ").replace(/<[^>]*>/g, " ").slice(0, 200);
+}
+if (engine?.pageId === "PURC" ||
     location.pathname.includes("AddDynamicCatalogSelectionToTripPlan")) return "review";
 
 const terms = document.querySelector("#terms_agree");
@@ -29,4 +36,4 @@ if (!window.niyamiSubmitted && location.pathname.includes("/BookTripPlan.action"
     form.requestSubmit ? form.requestSubmit() : form.submit();
   }
 }
-return "waiting";
+return location.origin === "https://maldivian.aero" ? "airline" : "waiting";

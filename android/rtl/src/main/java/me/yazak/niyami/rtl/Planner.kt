@@ -48,7 +48,7 @@ import me.yazak.niyami.rtl.domain.shortCode
 import me.yazak.niyami.rtl.domain.stopName
 import me.yazak.niyami.support.BeaconButton
 import me.yazak.niyami.support.ChoiceSheet
-import me.yazak.niyami.support.EmptyWallet
+import me.yazak.niyami.support.Wallet
 import me.yazak.niyami.support.RoutePicker
 import me.yazak.niyami.support.Theme
 import me.yazak.niyami.support.TripEnd
@@ -150,27 +150,19 @@ fun Planner(model: RtlModel, lines: List<Line>, stops: List<Stop>) {
     }
 }
 
-/** The tickets that can still be used, as flights have them under their search. */
+/** The wallet with the tickets that can still be used, as flights have it. It opens the list of all of them. */
 @Composable
 fun YourTickets(model: RtlModel) {
     val kept by model.wallet.tickets.collectAsState()
-    val current = kept.filter { it.paid && !it.expired(System.currentTimeMillis()) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        SectionTitle(stringResource(R.string.your_tickets), Modifier.weight(1f))
-        if (kept.any { it.paid }) {
-            TextButton({ model.choose(Tab.TICKETS) }, Modifier.padding(top = 12.dp, end = 8.dp)) { Text(stringResource(R.string.see_all)) }
-        }
-    }
-    if (current.isEmpty()) {
-        EmptyWallet(
-            rememberVectorPainter(Icons.Outlined.ConfirmationNumber), stringResource(R.string.no_bought), stringResource(R.string.no_bought_short),
-            Modifier.padding(horizontal = Theme.gutter),
-        )
-        return
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Theme.gutter), Arrangement.spacedBy(14.dp)) {
-        for (ticket in current) TicketInShort(ticket) { model.open(Screen.Bought(ticket.id)) }
-    }
+    val (old, current) = kept.filter { it.paid && it.service.isIn(model.mode) }.partition { it.expired(System.currentTimeMillis()) }
+    Wallet(
+        current.map { inWallet(it) },
+        stringResource(R.string.your_tickets) + ", ${current.size}",
+        if (old.isEmpty()) stringResource(R.string.no_bought) to stringResource(if (model.mode == Mode.BUSES) R.string.no_bus_tickets else R.string.no_ferry_tickets)
+        else stringResource(R.string.no_current) to stringResource(R.string.no_current_detail),
+        Modifier.padding(start = Theme.gutter, end = Theme.gutter, top = 28.dp),
+        { model.choose(Tab.TICKETS) }.takeIf { old.isNotEmpty() || current.isNotEmpty() },
+    )
 }
 
 /** The routes between two stops, as boarding passes to choose from. */

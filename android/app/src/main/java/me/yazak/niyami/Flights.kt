@@ -6,7 +6,6 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,194 +20,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import me.yazak.niyami.rtl.Mode
+import me.yazak.niyami.rtl.ServiceBar
 import me.yazak.niyami.support.*
-
-private data class Island(
-    val code: String,
-    val name: String,
-    val area: String,
-    val price: String,
-    val detail: String,
-    val a: Long,
-    val b: Long,
-)
-
-private val islands =
-    listOf(
-        Island(
-            "GAN",
-            "Addu",
-            "Seenu Atoll",
-            "1,290",
-            "4.8  ·  1h 30m",
-            0xff6fd0e0,
-            0xffbfe9dd,
-        ),
-        Island(
-            "HAQ",
-            "Hanimaadhoo",
-            "Haa Dhaalu",
-            "1,150",
-            "4.7  ·  1h 10m",
-            0xff7ec8c0,
-            0xffe7e3c9,
-        ),
-        Island("FVM", "Fuvahmulah", "Gnaviyani", "1,420", "4.9  ·  1h 25m", 0xff5fb9d6, 0xffcfe9d2),
-        Island("DRV", "Dharavandhoo", "Baa Atoll", "990", "4.8  ·  25m", 0xff86d2c4, 0xfff0e4c4),
-    )
-private val services = listOf("Flights", "RTL", "Rides", "More")
-
-@Composable
-fun Tabs(openRtl: () -> Unit) {
-    Row(
-        Modifier.padding(bottom = 8.dp)
-            .background(Paper, CircleShape)
-            .border(1.dp, LineColor, CircleShape)
-            .padding(10.dp)
-    ) {
-        listOf(Icons.Default.Home, Icons.Default.Map, Icons.Default.Work, Icons.Default.Person)
-            .forEachIndexed { i, icon ->
-                Icon(
-                    icon,
-                    if (i == 1) "Buses and ferries" else null,
-                    Modifier.size(52.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = i == 1, onClick = openRtl)
-                        .background(if (i == 0) Accent else Paper, CircleShape)
-                        .padding(14.dp),
-                    if (i == 0) Paper else Dim,
-                )
-            }
-    }
-}
-
-@Composable
-fun Home(open: () -> Unit, openRtl: () -> Unit) {
-    Line {
-        Text("niyami", fontSize = 22.sp, fontWeight = FontWeight.Black)
-        Icon(
-            Icons.Default.NotificationsNone,
-            "Notifications",
-            Modifier.size(42.dp).background(Paper, CircleShape).padding(10.dp),
-        )
-    }
-    Title("Where to in the Maldives?")
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(CircleShape)
-            .background(Paper)
-            .clickable(onClick = open)
-            .border(1.dp, LineColor, CircleShape)
-            .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        Arrangement.spacedBy(12.dp),
-        Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Default.Search, null, Modifier.size(19.dp), tint = Faint)
-        Text("Search flights & islands", Modifier.weight(1f), Faint)
-        Icon(
-            Icons.Default.Tune,
-            null,
-            Modifier.size(36.dp).background(Accent, CircleShape).padding(9.dp),
-            Paper,
-        )
-    }
-    Row(Modifier.fillMaxWidth().background(Wash, Round).padding(16.dp)) {
-        services.forEachIndexed { i, name ->
-            Column(
-                Modifier.weight(1f).clickable(enabled = i < 2, onClick = if (i == 1) openRtl else open),
-                Arrangement.spacedBy(8.dp),
-                Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.size(54.dp).background(Paper, CircleShape), Alignment.Center) {
-                    if (i == 3) Icon(Icons.Default.MoreHoriz, null, tint = Dim)
-                    else
-                        Text(
-                            listOf("Q2", "RTL", "Av")[i],
-                            color =
-                                listOf(Color(0xffd81e05), Color(0xff0b7285), Color(0xff5b3df5))[i],
-                            fontSize = if (i == 1) 14.sp else 19.sp,
-                            fontWeight = FontWeight.Black,
-                        )
-                    if (i < 2)
-                        Spacer(
-                            Modifier.align(Alignment.TopEnd)
-                                .size(10.dp)
-                                .background(Accent, CircleShape)
-                        )
-                }
-                Text(name, fontSize = 12.sp, color = if (i < 2) Ink else Dim)
-            }
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Section("Popular islands", 22)
-        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-            islands.forEach { island ->
-                Column(
-                    Modifier.width(200.dp)
-                        .border(1.dp, LineColor, Round)
-                        .clip(Round)
-                        .background(Paper)
-                        .clickable(onClick = open)
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .height(150.dp)
-                            .background(
-                                Brush.linearGradient(listOf(Color(island.a), Color(island.b)))
-                            )
-                            .padding(10.dp)
-                    ) {
-                        Icon(Icons.Default.WbSunny, null, tint = Paper.copy(alpha = .7f))
-                        Text(
-                            "from MVR ${island.price}",
-                            Modifier.align(Alignment.BottomEnd)
-                                .background(Color(0xffdff3ea), CircleShape)
-                                .padding(10.dp, 4.dp),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Column(Modifier.padding(14.dp), Arrangement.spacedBy(5.dp)) {
-                        Title(island.name, 19)
-                        Text(island.area, color = Dim, fontSize = 13.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Star, null, Modifier.size(13.dp), Accent)
-                            Text(
-                                " " + island.detail.substringBefore(" "),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                " · " + island.detail.substringAfter("·").trim(),
-                                fontSize = 13.sp,
-                                color = Faint,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Search(b: Booking, openRtl: () -> Unit = {}) {
+fun Search(b: Booking, openPage: (Mode) -> Unit = {}) {
     var dialog by remember { mutableStateOf("") }
     val ready = b.airports.isNotEmpty()
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(Icons.Default.Flight, Icons.Default.DirectionsBus, Icons.Default.DirectionsCar)
-            .forEachIndexed { i, icon ->
-                ServicePill(
-                    rememberVectorPainter(icon),
-                    services[i],
-                    active = i == 0,
-                    if (i < 2) Modifier.morph(services[i]) else Modifier,
-                    openRtl.takeIf { i == 1 },
-                )
-            }
-    }
+    ServiceBar(null, {}, openPage)
     RoutePicker(
         TripEnd("From", b.from) { if (ready) dialog = "From" },
         TripEnd("To", b.to) { if (ready) dialog = "To" },
@@ -248,7 +69,7 @@ fun Search(b: Booking, openRtl: () -> Unit = {}) {
         }
     }
     if (b.unreachable) Text("Can't reach Maldivian. Check your connection.", color = Dim, fontSize = 14.sp)
-    YourFlights(b)
+    YourFlights(b.tickets.all)
     if (dialog == "Depart")
         DateSheet("Depart", "Done", b.date, LocalDate.now(), onClose = { dialog = "" }) {
             b.date = it
@@ -354,9 +175,16 @@ fun Results(b: Booking) {
     }
     if (b.round) Text("Return bookings are unavailable.")
     b.offers.forEachIndexed { i, fare ->
+        FareCard(b, fare, strong = i == 0, open = { b.select(fare) }.takeIf { !b.round && fare.flight.isNotBlank() })
+    }
+}
+
+/** A fare as a boarding pass. */
+@Composable
+fun FareCard(b: Booking, fare: Fare, strong: Boolean, open: (() -> Unit)? = null) {
         val colors =
-            if (i == 0) listOf(Color(0xff8e95f2), Color(0xff6670ec)) else listOf(Paper, Paper)
-        CompositionLocalProvider(LocalContentColor provides if (i == 0) Paper else Ink) {
+            if (strong) listOf(Color(0xff8e95f2), Color(0xff6670ec)) else listOf(Paper, Paper)
+        CompositionLocalProvider(LocalContentColor provides if (strong) Paper else Ink) {
             Row(
                 Modifier.fillMaxWidth()
                     .clip(Round)
@@ -366,7 +194,7 @@ fun Results(b: Booking) {
                         val x = size.width - 92.dp.toPx()
                         val inset = 14.dp.toPx()
                         drawLine(
-                            if (i == 0) Paper.copy(alpha = .4f) else Gray,
+                            if (strong) Paper.copy(alpha = .4f) else Gray,
                             Offset(x, inset),
                             Offset(x, size.height - inset),
                             strokeWidth = 1.dp.toPx(),
@@ -376,7 +204,7 @@ fun Results(b: Booking) {
                         drawCircle(Gray, 9.dp.toPx(), Offset(x, 0f))
                         drawCircle(Gray, 9.dp.toPx(), Offset(x, size.height))
                     }
-                    .clickable(!b.round && fare.flight.isNotBlank()) { b.select(fare) }
+                    .then(if (open == null) Modifier else Modifier.clickable(onClick = open))
                     .padding(vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -402,7 +230,7 @@ fun Results(b: Booking) {
                             )
                         }
                     }
-                    val stroke = if (i == 0) Paper.copy(alpha = .4f) else Gray
+                    val stroke = if (strong) Paper.copy(alpha = .4f) else Gray
                     Canvas(Modifier.fillMaxWidth().height(1.dp)) {
                         drawLine(
                             stroke,
@@ -433,7 +261,7 @@ fun Results(b: Booking) {
                         Icons.Default.Flight,
                         null,
                         Modifier.size(40.dp)
-                            .background(if (i == 0) Paper.copy(alpha = .22f) else Wash, CircleShape)
+                            .background(if (strong) Paper.copy(alpha = .22f) else Wash, CircleShape)
                             .padding(10.dp)
                             .rotate(90f),
                     )
@@ -443,7 +271,6 @@ fun Results(b: Booking) {
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -460,25 +287,30 @@ private fun FlightCard(ticket: FlightTicket, modifier: Modifier = Modifier, open
         onClick = open,
     )
 
-// The booked flights, each opening in a sheet.
+// The wallet with the booked flights. It opens a sheet with all of them, and each opens there.
 @Composable
-private fun YourFlights(b: Booking) {
+internal fun YourFlights(all: List<FlightTicket>) {
+    var listing by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf<FlightTicket?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Title("Your tickets", 20)
-        if (b.tickets.all.isEmpty())
-            EmptyWallet(
-                rememberVectorPainter(Icons.Outlined.ConfirmationNumber),
-                "No tickets yet",
-                "Your booked flights appear here.",
-            )
-        else
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-                b.tickets.all.forEach { FlightCard(it) { opened = it } }
+    val plane = rememberVectorPainter(Icons.Default.Flight)
+    Wallet(
+        all.map { WalletTicket(it.from to it.to, it.cityFrom to it.cityTo, it.day, plane, turn = 90f) },
+        "Your tickets, ${all.size}",
+        "No tickets yet" to "Your booked flights appear here.",
+        Modifier.padding(top = 12.dp),
+        { listing = true }.takeIf { all.isNotEmpty() },
+    )
+    if (listing && opened == null)
+        ChoiceSheet("Your tickets", "Close", { listing = false }) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                all.forEach { FlightCard(it, Modifier.fillMaxWidth()) { opened = it } }
             }
-    }
+        }
     val ticket = opened ?: return
-    ChoiceSheet("Ticket", "Close", { opened = null }) {
+    ChoiceSheet("Ticket", "Back", { opened = null }) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             Arrangement.spacedBy(20.dp),

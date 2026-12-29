@@ -39,6 +39,40 @@ class SheetScreenTest {
     }
 
     @Test
+    fun taxisSayThatTheyAreNotBookableYet() {
+        ui.mainClock.autoAdvance = false
+        ui.setContent { NiyamiTheme { RtlApp(onClose = {}, onFlights = {}) } }
+        settle()
+        ui.onNodeWithText("Taxi").performClick()
+        settle()
+        ui.onNodeWithText("Book a taxi").assertIsDisplayed()
+        ui.onNodeWithText("Taxis aren't here yet").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Search route, stop or island").assertDoesNotExist()
+        ui.onNodeWithText("Bus").performClick()
+        settle()
+        ui.onNodeWithText("Book a bus").assertIsDisplayed()
+        ui.onNodeWithText("Taxis aren't here yet").assertDoesNotExist()
+    }
+
+    @Test
+    fun busesAndFerriesArePagesOfTheirOwn() {
+        ui.runOnUiThread {
+            val model = androidx.lifecycle.ViewModelProvider(ui.activity)[RtlModel::class.java]
+            model.open(Screen.Route("bus-133"))
+            // The same page is where it was left, and another starts from its search.
+            model.openPage(Mode.BUSES)
+            assertEquals(Screen.Route("bus-133"), model.screen)
+            model.openPage(Mode.FERRIES)
+            assertEquals(Screen.Home(), model.screen)
+        }
+        ui.mainClock.autoAdvance = false
+        ui.setContent { NiyamiTheme { RtlApp(onClose = {}, onFlights = {}) } }
+        settle()
+        ui.onNodeWithText("Book a ferry").assertIsDisplayed()
+        ui.onNodeWithText("RTL").assertDoesNotExist()
+    }
+
+    @Test
     fun theSheetSwipesBetweenItsStopsAndLeadsBackToFlights() {
         ui.mainClock.autoAdvance = false
         ui.setContent { NiyamiTheme { RtlApp(onClose = { closed++ }, onFlights = { flights++ }) } }

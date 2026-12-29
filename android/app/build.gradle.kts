@@ -51,7 +51,6 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
-    implementation(libs.jsoup)
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

@@ -1,6 +1,5 @@
 package me.yazak.niyami
 
-import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -104,24 +103,7 @@ class BookingTest {
     }
 
     @Test
-    fun preservesSignedFieldsAndAcceptsTermsOnlyOnTermsStep() {
-        val url = "https://maldivian.aero/EXTMPI/payment.action"
-        val html =
-            """<form action="/EXTMPI/payment.action"><input name="ENC" value="a&amp;b+c="><input id="terms_agree" name="terms_agree"></form>"""
-        val signed = paymentForm(html, url, false).body as FormBody
-        assertEquals("a&b+c=", signed.value(0))
-        assertEquals("", signed.value(1))
-        val terms = paymentForm(html, url, true).body as FormBody
-        assertEquals("on", terms.value(1))
-    }
-
-    @Test
     fun rejectsForeignPaymentDestinations() {
-        val html =
-            """<form action="https://maldivian.aero.example.org/EXTMPI/payment.action"></form>"""
-        assertThrows(IllegalStateException::class.java) {
-            paymentForm(html, "https://maldivian.aero/", false)
-        }
         val id = "1234567890abcdef01234567"
         val host = "transaction.merchants.bankofmaldives.com.mv"
         assertEquals(id, transactionId("https://$host/$id/paynow".toHttpUrl()))

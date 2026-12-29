@@ -24,7 +24,16 @@ class BookingFlowTest {
     private var expired = false
     private var delayConfirmation = false
     private var wantsTap = false
+    private var refusesBooking = false
     private lateinit var booking: Booking
+
+    // What a form sends can't be seen from here, so the page notes it.
+    private val recordForms =
+        """const submit=HTMLFormElement.prototype.submit;
+        HTMLFormElement.prototype.submit=function(){
+          document.cookie="niyamitest="+encodeURIComponent(new URLSearchParams(new FormData(this)))+";path=/;max-age=60";
+          submit.call(this);
+        };"""
 
     // Serve every document locally, including the merchant return. No airline,
     // issuer, or payment request in this suite can leave the test transports.
@@ -57,7 +66,16 @@ class BookingFlowTest {
                   <input name="cf-turnstile-response" value="${if (wantsTap) "" else "fixture"}">
                 </form></body></html>"""
                         "book.maldivian.aero" ->
-                            if (request.url.path == "/results") {
+                            if (request.url.path.orEmpty().contains("BookTripPlan.action")) {
+                                posts.add("BookTripPlan")
+                                val sent = URLDecoder.decode(CookieManager.getInstance().getCookie("https://book.maldivian.aero/").orEmpty().substringAfter("niyamitest=").substringBefore(";"), "UTF-8")
+                                check(listOf("PAGE_TICKET=hold", "REC_LOC=TEST01", "PAYMENT_TYPE=EXT").all { it in sent }) { sent }
+                                if (refusesBooking)
+                                    """<script>window.pageDefinitionConfig={"pageId":"PURC","pageData":{"errorList":{"globalErrors":{"E":[{"localizedMessage":"Seats are gone."}]}}}};</script>"""
+                                else
+                                    """<form action="https://maldivian.aero/EXTMPI/payment.action" method="post"
+                            onsubmit="event.preventDefault();location.href=this.action"><input name="ENC" value="signed"></form>"""
+                            } else if (request.url.path == "/results") {
                                 if (
                                     request.url.getQueryParameter("from") != "MLE" ||
                                         request.url.getQueryParameter("to") != "GAN"
@@ -66,6 +84,7 @@ class BookingFlowTest {
                                 else
                                     """
                     <script>
+                    $recordForms
                     window.fetch=async (url,req) => {
                         if (req.body.get("PAGE_TICKET")!=="first" || req.body.get("FLIGHT_ID_1")!=="F1") throw Error();
                         return new Response(JSON.stringify({"sessionId":"current","data":{"pageTicket":"price","business":{"Price":{},"ListItineraryView":{"listItineraryElem":[{"cabin":"Y"}]},"TravellerList":{"Travellers":[{"Id":"7","Type":{"code":"ADT","singularLabel":"Adult"}}]}}}}));
@@ -167,17 +186,12 @@ class BookingFlowTest {
                             // Android does not expose POST bodies to shouldInterceptRequest.
                             // Consume the form locally before a browser request can be sent.
                             val html =
-                                if (url.contains("BookTripPlan.action")) {
-                                    posts.add("BookTripPlan")
-                                    check(postData.decodeToString().contains("PAGE_TICKET=hold"))
-                                    """<form action="https://maldivian.aero/EXTMPI/payment.action" method="post"
-                            onsubmit="event.preventDefault();location.href=this.action"><input name="ENC" value="signed"></form>"""
-                                } else {
+run {
                                     val fake = connect(URL(url))
                                     fake.outputStream.write(postData)
                                     fake.inputStream.bufferedReader().readText()
                                 }
-                            loadDataWithBaseURL(url, html, "text/html", "utf-8", url)
+                            loadDataWithBaseURL(url, "<script>$recordForms</script>$html", "text/html", "utf-8", url)
                         }
                     }
                 val engine = Engine(web, ::connect)
@@ -190,7 +204,7 @@ class BookingFlowTest {
                     PassengerStore(ui.activity, profileFile),
                     FlightTickets(ui.activity, "$profileFile-flights"),
                 ) {
-                    Bank(it, bank.client)
+                    Bank(bank.client, askEvery = 100)
                 }
             }
             App(booking)
@@ -221,11 +235,10 @@ class BookingFlowTest {
     @Test
     fun tripAndPassengerControlsRespectReturnAndInfantLimits() {
         launch()
-        // The app opens on the search. The home screen is one step back, and leads here again.
         waitFor("Search Flights")
-        ui.onNodeWithContentDescription("Home").performClick()
-        ui.onNodeWithText("Where to in the Maldives?").assertExists()
-        ui.onNodeWithText("Search flights & islands").performClick()
+        // It is the only home screen, so nothing leads back from it.
+        ui.onNodeWithContentDescription("Home").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back").assertDoesNotExist()
         waitFor("Search Flights")
         ui.onNodeWithText("From").performClick()
         fill("Search airports", "GAN")
@@ -257,7 +270,7 @@ class BookingFlowTest {
         ui.onNodeWithText("Return").assertExists()
         ui.onNodeWithText("Search Flights").performScrollTo().performClick()
         waitFor("Select Flight")
-        ui.onNodeWithText("Economy").assertIsNotEnabled()
+        ui.onNodeWithText("Economy").assertHasNoClickAction()
         assertTrue(posts.isEmpty())
     }
 
@@ -392,11 +405,23 @@ class BookingFlowTest {
     }
 
     @Test
+    fun aRefusedBookingSaysWhyAndIsNotSentAgain() {
+        refusesBooking = true
+        throughReview()
+        ui.waitUntil(20000) { booking.error.isNotBlank() }
+        assertTrue(booking.error, "Seats are gone." in booking.error && "TEST01" in booking.error)
+        ui.onNodeWithText("OK").performClick()
+        ui.onNodeWithText("Continue to payment").assertIsNotEnabled()
+        assertEquals(1, posts.count { it == "BookTripPlan" })
+        assertTrue(bank.steps.isEmpty())
+    }
+
+    @Test
     fun paymentSuccessDoesNotClaimMissingAirlineConfirmation() {
         bank.paidOnArrival = true
         delayConfirmation = true
         throughReview()
-        ui.waitUntil(105000) { booking.screen == Screen.Confirmed || booking.error.isNotBlank() }
+        ui.waitUntil(150000) { booking.screen == Screen.Confirmed || booking.error.isNotBlank() }
         waitFor("Payment received")
         ui.onNodeWithText("You're booked").assertDoesNotExist()
         ui.onNodeWithText("TEST01").assertExists()
@@ -409,7 +434,7 @@ class BookingFlowTest {
         throughReview()
         waitFor("You're booked")
         assertTrue(bank.steps.none { it.contains("public-client") })
-        assertEquals(1, bank.steps.count { it == "/book" })
+        assertEquals(1, posts.count { it == "BookTripPlan" })
     }
 
     @Test
@@ -417,12 +442,12 @@ class BookingFlowTest {
         bank.rejectFirstCode = true
         throughReview()
         waitFor("Card number")
-        ui.onNodeWithText("Pay now").assertIsNotEnabled()
+        ui.onNodeWithText("Pay MVR 1,687.00").assertIsNotEnabled()
         fill("Card number", bank.card)
         fill("MM/YY", "0130")
         fill("CVV", "000")
         fill("Name on card", "Sample Traveller")
-        ui.onNodeWithText("Pay now").performClick()
+        ui.onNodeWithText("Pay MVR 1,687.00").performClick()
         waitFor("Where should the bank send your code?")
         ui.onNodeWithText("Email").performClick()
         waitFor("Enter the code")
@@ -436,6 +461,7 @@ class BookingFlowTest {
         ui.onNodeWithText("PAID01").assertExists()
         ui.onNodeWithText("Done").performClick()
         waitFor("Book a flight")
+        ui.onNodeWithContentDescription("Your tickets, 1").performScrollTo().performClick()
         ui.onNodeWithText("PAID01").performScrollTo().performClick()
         ui.onNodeWithText("Booking reference").assertExists()
         ui.onNodeWithText("Paid, not confirmed yet").assertDoesNotExist()
@@ -448,7 +474,7 @@ class BookingFlowTest {
         )
         val written = ui.activity.noBackupFilesDir.resolve(kept).readBytes()
         assertTrue("PAID01" !in String(written, Charsets.ISO_8859_1))
-        assertEquals(1, bank.steps.count { it == "/book" })
-        assertEquals(5, posts.size)
+        assertEquals(1, posts.count { it == "BookTripPlan" })
+        assertEquals(6, posts.size)
     }
 }

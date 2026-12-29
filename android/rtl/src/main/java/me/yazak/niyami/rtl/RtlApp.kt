@@ -158,7 +158,9 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     // --- Map -------------------------------------------------------------------------
 
     val area = model.openAreas[model.mode]
-    val inMode = remember(stops, model.mode) { stops.filter { (it.service == Service.BUS) == (model.mode == Mode.BUSES) } }
+    // Taxis have no stops, and their map starts where that of the buses does.
+    val taxis = model.mode == Mode.TAXIS
+    val inMode = remember(stops, model.mode) { stops.filter { (it.service == Service.BUS) == (model.mode != Mode.FERRIES) } }
     val detail = line.data
     var inView by remember { mutableStateOf<Bounds?>(null) }
     // With a route open, other buses would only be in the way.
@@ -187,16 +189,16 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                 )
             }
         }
-        else -> remember(inMode, area, board.data, stopId, lines.data, here, found != null) {
+        else -> remember(inMode, taxis, area, board.data, stopId, lines.data, here, found != null) {
             val open = board.data?.stop
             MapScene(
-                stops = inMode.map { MapStop(it.id, stopName(it.service, it.name).name, it.point) },
+                stops = if (taxis) emptyList() else inMode.map { MapStop(it.id, stopName(it.service, it.name).name, it.point) },
                 selected = open?.point,
                 focus = when {
                     open != null -> Focus("stop ${open.id}", listOf(open.point))
                     stopId != null -> null
                     here != null -> Focus("me ${model.mode} ${found != null}", listOf(here), around = true)
-                    else -> areaFocus(area ?: RtlModel.CAPITAL.takeIf { model.mode == Mode.BUSES }, inMode, lines.data.orEmpty(), model.mode)
+                    else -> areaFocus(area ?: RtlModel.CAPITAL.takeIf { model.mode != Mode.FERRIES }, inMode, lines.data.orEmpty(), model.mode)
                 },
             )
         }.copy(vehicles = allBuses)

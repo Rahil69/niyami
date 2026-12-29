@@ -6,11 +6,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -114,6 +117,7 @@ fun BrowseScreen(
     onFlights: () -> Unit,
     onMeasured: (head: Int?, search: Int?) -> Unit = { _, _ -> },
 ) {
+    val taxis = model.mode == Mode.TAXIS
     var searching by rememberSaveable { mutableStateOf(model.search.isNotEmpty()) }
     fun search(on: Boolean) {
         searching = on
@@ -134,31 +138,52 @@ fun BrowseScreen(
                 Spacer(Modifier.size(48.dp))
                 Box(Modifier.weight(1f), Alignment.Center) {
                     Text(
-                        stringResource(if (model.mode == Mode.BUSES) R.string.book_bus else R.string.book_ferry),
+                        stringResource(
+                            when (model.mode) {
+                                Mode.BUSES -> R.string.book_bus
+                                Mode.FERRIES -> R.string.book_ferry
+                                Mode.TAXIS -> R.string.book_taxi
+                            },
+                        ),
                         Modifier.morph("title").semantics { heading() },
                         style = Theme.heading(17),
                         color = Theme.ink,
                     )
                 }
-                IconButton({ search(!searching) }) {
+                if (taxis) Spacer(Modifier.size(48.dp))
+                else IconButton({ search(!searching) }) {
                     Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, stringResource(if (searching) R.string.close_search else R.string.search))
                 }
             }
-            Services(model.mode, onFlights, model::choose)
+            ServiceBar(model.mode, onFlights) {
+                if (it == Mode.TAXIS) search(false)
+                model.choose(it)
+            }
             if (searching) SearchBox(model.search, { model.search = it })
         }
         val state = rememberLazyListState()
         LaunchedEffect(model.mode, model.search) { state.scrollToItem(0) }
         // Only the whole sheet scrolls, so a lowered one starts at the search again.
         LaunchedEffect(sheet?.rise) { if (sheet != null && sheet.rise != Rise.FULL) state.animateScrollToItem(0) }
-        Show(lines, stringResource(R.string.loading_routes)) { all ->
+        if (taxis) {
+            // Nothing to order one from yet.
+            Box(Modifier.onSizeChanged { onMeasured(null, it.height) }.navigationBarsPadding().padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Notice(stringResource(R.string.no_taxis), stringResource(R.string.no_taxis_detail))
+            }
+        } else Show(lines, stringResource(R.string.loading_routes)) { all ->
             LazyColumn(
                 Modifier.fillMaxSize().graphicsLayer { if (sheet != null) alpha = (sheet.raisedBy / 48.dp.toPx()).coerceIn(0f, 1f) },
                 state,
                 WindowInsets.navigationBars.add(WindowInsets(bottom = 24.dp)).asPaddingValues(),
             ) {
                 if (model.search.isNotBlank()) {
-                    results(model.search, all, stops, book = true, model::open)
+                    results(
+                        model.search,
+                        all.filter { it.isIn(model.mode) },
+                        stops.filter { it.service.isIn(model.mode) },
+                        book = true,
+                        model::open,
+                    )
                 } else {
                     if (!searching) {
                         item(key = "planner") { Box(Modifier.onSizeChanged { onMeasured(null, it.height) }) { Planner(model, all, stops) } }
@@ -172,24 +197,33 @@ fun BrowseScreen(
     }
 }
 
-/** The way back to flights, and RTL's own two. */
+/** Every service, the same at the top of each page. Flights are the [mode] null. */
 @Composable
-private fun Services(mode: Mode, onFlights: () -> Unit, onChoose: (Mode) -> Unit) {
+fun ServiceBar(mode: Mode?, onFlights: () -> Unit, onChoose: (Mode) -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Theme.gutter, vertical = 8.dp).selectableGroup(),
-        Arrangement.spacedBy(10.dp),
+        Modifier.horizontalScroll(rememberScrollState()).then(if (mode == null) Modifier else Modifier.padding(horizontal = Theme.gutter, vertical = 8.dp)).selectableGroup(),
+        Arrangement.spacedBy(6.dp),
     ) {
-        ServicePill(rememberVectorPainter(Icons.Default.Flight), stringResource(R.string.flights), false, Modifier.morph("Flights"), onFlights)
+        ServicePill(rememberVectorPainter(Icons.Default.Flight), stringResource(R.string.flights), mode == null, Modifier.morph("Flights"), onFlights)
         for (item in Mode.entries) {
-            val bus = item == Mode.BUSES
             // With large text they don't all fit.
             val view = remember { BringIntoViewRequester() }
             LaunchedEffect(mode) { if (item == mode) view.bringIntoView() }
             ServicePill(
-                painterResource(if (bus) R.drawable.ic_bus else R.drawable.ic_boat),
-                stringResource(if (bus) R.string.buses else R.string.ferries),
+                when (item) {
+                    Mode.BUSES -> painterResource(R.drawable.ic_bus)
+                    Mode.FERRIES -> painterResource(R.drawable.ic_boat)
+                    Mode.TAXIS -> rememberVectorPainter(Icons.Default.LocalTaxi)
+                },
+                stringResource(
+                    when (item) {
+                        Mode.BUSES -> R.string.buses
+                        Mode.FERRIES -> R.string.ferries
+                        Mode.TAXIS -> R.string.taxi
+                    },
+                ),
                 active = item == mode,
-                (if (bus) Modifier.morph("RTL") else Modifier).bringIntoViewRequester(view),
+                Modifier.morph(item.name).bringIntoViewRequester(view),
             ) { onChoose(item) }
         }
     }
@@ -229,10 +263,12 @@ private fun SearchBox(search: String, onSearch: (String) -> Unit) {
     )
 }
 
-internal fun Line.isIn(mode: Mode) = (service == Service.BUS) == (mode == Mode.BUSES)
+internal fun Service.isIn(mode: Mode) = mode != Mode.TAXIS && (this == Service.BUS) == (mode == Mode.BUSES)
+
+internal fun Line.isIn(mode: Mode) = service.isIn(mode)
 
 private fun LazyListScope.routes(model: RtlModel, all: List<Line>, liveFerries: List<LiveFerry>) {
-    val saved = model.savedLines.mapNotNull { id -> all.find { it.id == id } }
+    val saved = model.savedLines.mapNotNull { id -> all.find { it.id == id && it.isIn(model.mode) } }
     if (saved.isNotEmpty()) {
         item(key = "saved") { SectionTitle(stringResource(R.string.favourites)) }
         lineCard(saved, "saved", model::open, book = true)
@@ -300,7 +336,7 @@ private fun LineRow(line: Line, onOpen: (Screen) -> Unit, modifier: Modifier = M
     colors = PlainItem,
 )
 
-/** Searches buses and ferries together, so nobody has to pick the right list first. */
+/** What matches among the routes and stops of the page. */
 private fun LazyListScope.results(search: String, lines: List<Line>, stops: List<Stop>, book: Boolean, onOpen: (Screen) -> Unit) {
     val matcher = Matcher(search)
     val found = lines.filter { matcher.matches(it.number, it.name, it.title(), areaName(it.area)) }

@@ -107,7 +107,7 @@ fun ServicePill(icon: Painter, name: String, active: Boolean, modifier: Modifier
             .clip(CircleShape)
             .then(if (active) Modifier.background(Theme.surface).border(1.dp, Theme.line, CircleShape) else Modifier)
             .then(if (onClick == null) Modifier else Modifier.selectable(active, role = Role.Tab, onClick = onClick))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
@@ -226,7 +226,7 @@ fun RowScope.OptionTile(icon: Painter, value: String, enabled: Boolean = true, o
     }
 }
 
-/** A ticket in the wallet, in short. Without [onClick] it is only shown. */
+/** A ticket in short. Without [onClick] it is only shown. */
 @Composable
 fun WalletCard(
     title: String,
@@ -277,18 +277,6 @@ private fun RowScope.WalletText(name: String, detail: String, size: Int, quiet: 
         Text(name, style = Theme.heading(size), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (detail.isNotEmpty()) Text(detail, style = Theme.sans(11, FontWeight.Medium), color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-
-/** What the wallet shows before anything is bought. */
-@Composable
-fun EmptyWallet(icon: Painter, title: String, detail: String, modifier: Modifier = Modifier) = Column(
-    modifier.fillMaxWidth().background(Theme.surface, RoundedCornerShape(Theme.cardRadius)).padding(horizontal = 18.dp, vertical = 32.dp),
-    Arrangement.spacedBy(8.dp),
-    Alignment.CenterHorizontally,
-) {
-    Icon(icon, null, Modifier.size(30.dp), tint = Theme.inkFaint)
-    Text(title, style = Theme.sans(15, FontWeight.SemiBold), color = Theme.inkDim)
-    Text(detail, style = Theme.caption, color = Theme.inkFaint, textAlign = TextAlign.Center)
-}
 
 /** A choice that slides up from the bottom. */
 @OptIn(ExperimentalMaterial3Api::class)
