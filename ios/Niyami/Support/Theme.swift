@@ -63,33 +63,12 @@ extension Font {
 
 // MARK: - Backgrounds
 
-/// The base sea background with a faint chart grid — the recurring motif. Put it
-/// behind a screen with `.background()` or as the first layer in a ZStack.
+/// The base sea background: a quiet vertical gradient, deepest at the bottom.
 struct SeaBackground: View {
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Theme.sea, Theme.seaDeep],
-                           startPoint: .top, endPoint: .bottom)
-            ChartGrid()
-        }
-        .ignoresSafeArea()
-    }
-}
-
-/// Very faint cyan grid lines, like a nautical chart under the content.
-private struct ChartGrid: View {
-    var body: some View {
-        GeometryReader { geo in
-            let step: CGFloat = 44
-            Path { p in
-                var x: CGFloat = 0
-                while x <= geo.size.width { p.move(to: .init(x: x, y: 0)); p.addLine(to: .init(x: x, y: geo.size.height)); x += step }
-                var y: CGFloat = 0
-                while y <= geo.size.height { p.move(to: .init(x: 0, y: y)); p.addLine(to: .init(x: geo.size.width, y: y)); y += step }
-            }
-            .stroke(Theme.chart.opacity(0.05), lineWidth: 1)
-        }
-        .allowsHitTesting(false)
+        LinearGradient(colors: [Theme.sea, Theme.seaDeep],
+                       startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea()
     }
 }
 
