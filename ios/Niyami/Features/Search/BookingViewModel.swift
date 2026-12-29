@@ -111,6 +111,12 @@ final class BookingViewModel {
 
     func clearBookingError() { bookingError = nil }
 
+    /// Autofill one traveller from a saved passenger, keeping its engine identity.
+    func applySaved(_ saved: SavedPassenger, toTravellerID id: String) {
+        guard let i = travellers.firstIndex(where: { $0.engineId == id }) else { return }
+        travellers[i].apply(saved)
+    }
+
     var destinations: [Airport] {
         (routes[originCode] ?? []).compactMap { airportByCode[$0] }.sorted { $0.name < $1.name }
     }
