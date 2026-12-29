@@ -28,7 +28,8 @@ import me.yazak.niyami.rtl.domain.island
 import me.yazak.niyami.rtl.domain.mvr
 import me.yazak.niyami.rtl.domain.priceOf
 
-enum class Mode { BUSES, FERRIES }
+/** The pages next to flights. Each has its own search, favourites, routes and tickets. */
+enum class Mode { BUSES, FERRIES, TAXIS }
 
 @Serializable
 sealed interface Screen {
@@ -120,6 +121,14 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
     fun choose(next: Mode) {
         mode = next
         state["mode"] = next.name
+    }
+
+    /** Opens a page from outside: where it was left, or else from its start. */
+    fun openPage(next: Mode) {
+        if (next == mode || ordering) return
+        search = ""
+        show(listOf(Screen.Home()))
+        choose(next)
     }
 
     var search by mutableStateOf("")

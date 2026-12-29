@@ -71,6 +71,9 @@ class BmlCardPayClient(
     private val apiBase: String = "https://api.merchants.bankofmaldives.com.mv",
     private val pageOrigin: String = "https://$BML_HOST",
     private val pollMs: Long = 5_000,
+    builder: OkHttpClient.Builder = OkHttpClient.Builder(),
+    /** False when something else takes the paid transaction back to the merchant. */
+    private val tellsMerchant: Boolean = true,
 ) {
     class Card(
         val pan: String,
@@ -128,7 +131,7 @@ class BmlCardPayClient(
     private fun note(step: String) = synchronized(steps) { steps += step }
 
     private val cookies = MemoryCookieJar()
-    private val client = OkHttpClient.Builder()
+    private val client = builder
         .cookieJar(cookies)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -263,7 +266,7 @@ class BmlCardPayClient(
     }
 
     private suspend fun verdict(action: JsonElement?, id: String): PayResult? = when (action["action"].string) {
-        "TRANSACTION_CONFIRMED" -> PayResult.Success(returnToMerchant(id))
+        "TRANSACTION_CONFIRMED" -> PayResult.Success(if (tellsMerchant) returnToMerchant(id) else null)
         "TRANSACTION_FAILED" -> PayResult.Failure(DECLINED)
         else -> null
     }

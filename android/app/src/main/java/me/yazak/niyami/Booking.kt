@@ -1,13 +1,14 @@
 package me.yazak.niyami
 
+import android.util.Log
 import androidx.compose.runtime.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.*
+import me.yazak.niyami.pay.CardPayment
 
 enum class Screen(val title: String) {
-    Home(""),
     Search("Book a flight"),
     Results("Select Flight"),
     Details("Passengers"),
@@ -23,11 +24,14 @@ class Booking(
     val scope: CoroutineScope,
     val store: PassengerStore = PassengerStore(engine.web.context),
     val tickets: FlightTickets = FlightTickets(engine.web.context),
-    private val bankFactory: (String) -> Bank = { Bank(it) },
+    private val bankFactory: () -> Bank = { Bank() },
 ) {
     var screen by mutableStateOf(Screen.Search)
     var busy by mutableStateOf("")
     var error by mutableStateOf("")
+
+    /** What went wrong while paying, said beside the card instead of over it. */
+    var problem by mutableStateOf("")
 
     /** Set when the airports couldn't be loaded. */
     var unreachable by mutableStateOf(false)
@@ -72,6 +76,7 @@ class Booking(
                 (screen == Screen.Review && committed && !paid && !paymentSent)
 
     fun back() {
+        if (card.check?.shown == true) return card.abandon()
         if (busy.isNotEmpty() && !connecting) {
             if (canCancel) {
                 val cancellingPayment =
@@ -87,12 +92,12 @@ class Booking(
         }
         screen =
             when (screen) {
-                Screen.Home -> return open()
-                Screen.Search -> Screen.Home
+                Screen.Search -> return
                 Screen.Saved -> previous
                 Screen.Edit -> Screen.Saved
                 Screen.Payment -> {
                     if (!paymentSent) engine.cancelHold()
+                    card.clear()
                     bank = null
                     Screen.Search
                 }
@@ -101,24 +106,13 @@ class Booking(
                 Screen.Confirmed,
                 Screen.Results -> Screen.Search
             }
-        if (screen == Screen.Search || screen == Screen.Home) clearBooking()
-        if (screen == Screen.Home) {
-            from = "MLE"
-            to = ""
-            round = false
-            date = LocalDate.now().plusDays(7)
-            end = LocalDate.now().plusDays(10)
-            counts[0] = 1
-            counts[1] = 0
-            counts[2] = 0
-            nationality = "MV"
-            engine.native = true
-        }
+        if (screen == Screen.Search) clearBooking()
     }
 
     fun runStep(message: String, block: suspend () -> Unit) {
         if (busy.isNotEmpty()) return
         busy = message
+        problem = ""
         job =
             // Every WebView call, including those following a native HTTP step, must run on the UI
             // thread.
@@ -146,6 +140,10 @@ class Booking(
                                 "Couldn't complete this step. Check your connection and try a new search."
                         }
                 } finally {
+                    if (screen == Screen.Payment) {
+                        problem = error
+                        error = ""
+                    }
                     busy = ""
                     browser = false
                 }
@@ -206,6 +204,8 @@ class Booking(
         paymentSent = false
         paid = false
         bank = null
+        card.clear()
+        problem = ""
         reference = ""
         accepted = false
         people = emptyList()
@@ -329,7 +329,7 @@ class Booking(
 
     fun checkout() {
         if (!accepted || committed) return
-        runStep("Holding seats…") {
+        runStep("Holding your seats…") {
             if (rememberMe) people.forEach(::save)
             committed = true
             if (!engine.page.contains("PURC"))
@@ -343,7 +343,8 @@ class Booking(
                     "PURC",
                 )
             reference = engine.payment.str("recLoc").ifBlank { reference }
-            val client = bankFactory(engine.web.settings.userAgentString)
+            busy = "Opening the payment…"
+            val client = bankFactory()
             engine.checkout(client) { browser = it }
             browser = false
             if (client.alreadyPaid) finishPayment(client)
@@ -356,40 +357,44 @@ class Booking(
 
     var bank: Bank? = null
     var paymentSent by mutableStateOf(false)
-    private var paid = false
+    var paid by mutableStateOf(false)
+        private set
 
-    class Challenge(
-        val choices: List<String>,
-        val retry: Boolean,
-        val answer: CompletableDeferred<String>,
-    )
+    /** What is typed to pay, and the bank's questions. It is never saved. */
+    val card = CardPayment()
 
-    var challenge by mutableStateOf<Challenge?>(null)
-
-    fun pay(pan: String, expiry: String, cvv: String, holder: String) {
+    fun pay() {
         val client = bank ?: return
+        val details = card.card() ?: return
         if (paymentSent || busy.isNotEmpty()) return
         paymentSent = true
         runStep("Contacting your bank…") {
-            val metrics = engine.web.resources.displayMetrics
-            client.pay(pan, expiry, cvv, holder, metrics.widthPixels, metrics.heightPixels) {
-                choices,
-                retry ->
-                val prompt = Challenge(choices, retry, CompletableDeferred())
-                challenge = prompt
-                try {
-                    withTimeout(180000) { prompt.answer.await() }
-                } finally {
-                    challenge = null
-                }
+            try {
+                client.pay(details, card)
+            } finally {
+                // Steps and status codes only, never what was typed.
+                Log.i("NiyamiPay", "flight: ${client.trace}")
             }
             finishPayment(client)
         }
     }
 
+    /** Asks the bank how a payment ended. This charges nothing. */
+    fun checkPayment() {
+        val client = bank ?: return
+        runStep("Asking your bank…") {
+            when (client.isPaid()) {
+                true -> finishPayment(client)
+                false -> throw PaymentDeclined("The bank has no payment for this booking. You can try again.")
+                null -> error("No answer")
+            }
+        }
+    }
+
     private suspend fun finishPayment(client: Bank) {
         paid = true
-        busy = "Confirming your booking…"
+        card.clear()
+        busy = "Your payment went through. Waiting for Maldivian to confirm your booking…"
         ticketConfirmed =
             try {
                 engine.confirm(client)

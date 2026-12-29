@@ -49,10 +49,12 @@ class PaymentTest {
             activity.window.decorView.webView()?.takeIf { it.progress == 100 && it.url == "https://example.com/pay" }
         }
         assertEquals(null, model.paid)
-        assertEquals(2, SafeRtl.orders.size)
+        // The wallet may still be asking for the ticket of an earlier test.
+        val orders = SafeRtl.orders.filter { it != "ticket" }
+        assertEquals("$orders", 2, orders.size)
         assertEquals(
             """{"routeCode":"133","productCode":"201","ticketCount":1,"email":"test@example.com","deviceType":1}""",
-            SafeRtl.orders.first(),
+            orders.first(),
         )
         assertFalse(model.ordering)
         assertEquals(null, model.orderError)

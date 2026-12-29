@@ -1,5 +1,7 @@
 package me.yazak.niyami
 
+import me.yazak.niyami.pay.BankCheckPage
+import me.yazak.niyami.pay.BankQuestions
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -27,7 +29,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
+import androidx.lifecycle.ViewModelProvider
+import me.yazak.niyami.rtl.Mode
 import me.yazak.niyami.rtl.RtlApp
+import me.yazak.niyami.rtl.RtlModel
 import me.yazak.niyami.support.MORPH_MILLIS
 import me.yazak.niyami.support.MorphPage
 import me.yazak.niyami.support.MorphRoot
@@ -56,7 +61,7 @@ class MainActivity : ComponentActivity() {
             val b = remember { Booking(Engine(WebView(this)), scope) }
             SideEffect {
                 val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
-                if (b.screen in listOf(Screen.Home, Screen.Search, Screen.Results))
+                if (b.screen in listOf(Screen.Search, Screen.Results))
                     window.clearFlags(flag)
                 else window.addFlags(flag)
                 b.engine.web.importantForAccessibility = if (b.browser) 1 else 4
@@ -70,13 +75,16 @@ class MainActivity : ComponentActivity() {
             ) {
                 var rtl by rememberSaveable { mutableStateOf(false) }
                 MorphRoot {
-                    // RTL covers flights, which stay composed because they hold the browser.
+                    // Buses and ferries cover flights, which stay composed because they hold the browser.
                     Box(if (rtl) Modifier.clearAndSetSemantics {} else Modifier) {
                         CompositionLocalProvider(LocalContentColor provides Ink) {
-                            App(b, shown = !rtl, openRtl = { rtl = true })
+                            App(b, shown = !rtl, openPage = {
+                                ViewModelProvider(this@MainActivity)[RtlModel::class.java].openPage(it)
+                                rtl = true
+                            })
                         }
                     }
-                    // RTL draws its own way in and out.
+                    // They draw their own way in and out.
                     AnimatedVisibility(rtl, enter = EnterTransition.None, exit = ExitTransition.None) {
                         MorphPage {
                             NiyamiTheme {
@@ -132,16 +140,6 @@ fun Line(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-fun Section(text: String, size: Int = 20) = Line {
-    Text(
-        text,
-        fontSize = size.sp,
-        fontWeight = if (size == 22) FontWeight.SemiBold else FontWeight.Bold,
-    )
-    Text("See all", color = Accent, fontSize = 13.sp)
-}
-
-@Composable
 fun DateButton(
     label: String,
     value: LocalDate,
@@ -176,7 +174,7 @@ fun DateButton(
 }
 
 @Composable
-internal fun App(b: Booking, shown: Boolean = true, openRtl: () -> Unit = {}) {
+internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {}) {
     // The app opens on the search, so going back from there leaves it.
     BackHandler(b.screen != Screen.Search || (b.busy.isNotEmpty() && !b.connecting)) { b.back() }
     LaunchedEffect(b) { if (b.airports.isEmpty()) b.open() }
@@ -221,16 +219,14 @@ internal fun App(b: Booking, shown: Boolean = true, openRtl: () -> Unit = {}) {
                 AnimatedVisibility(shown, enter = fadeIn(tween(MORPH_MILLIS / 2)), exit = fadeOut(tween(MORPH_MILLIS / 2))) {
                     MorphPage(b.screen == Screen.Search) {
                 Column(Modifier.fillMaxSize()) {
-                    if (b.screen != Screen.Home)
                         Line {
-                            if (b.screen == Screen.Confirmed) Spacer(Modifier.width(48.dp))
-                            else IconButton(b::back) { Icon(Icons.Default.ChevronLeft, if (b.screen == Screen.Search) "Home" else "Back") }
+                            if (b.screen == Screen.Search || b.screen == Screen.Confirmed) Spacer(Modifier.width(48.dp))
+                            else IconButton(b::back) { Icon(Icons.Default.ChevronLeft, "Back") }
                             Box(Modifier.morph("title")) { Title(b.screen.title, 17) }
                             if (b.screen == Screen.Search) Options(b)
                             else Spacer(Modifier.width(48.dp))
                         }
                     key(b.screen) {
-                        val card = remember { CardDraft() }
                         Column(
                             Modifier.weight(1f)
                                 .fillMaxWidth()
@@ -239,27 +235,25 @@ internal fun App(b: Booking, shown: Boolean = true, openRtl: () -> Unit = {}) {
                             verticalArrangement =
                                 Arrangement.spacedBy(
                                     when (b.screen) {
-                                        Screen.Home -> 24.dp
                                         Screen.Search -> 22.dp
                                         else -> 16.dp
                                     }
                                 ),
                         ) {
                             when (b.screen) {
-                                Screen.Home -> Home({ b.open() }, openRtl)
-                                Screen.Search -> Search(b, openRtl)
+                                Screen.Search -> Search(b, openPage)
                                 Screen.Results -> Results(b)
-                                else -> PassengerScreens(b, card)
+                                else -> PassengerScreens(b)
                             }
-                            Spacer(Modifier.height(if (b.screen == Screen.Home) 100.dp else 20.dp))
+                            Spacer(Modifier.height(20.dp))
                         }
-                        BookingFooter(b, card)
+                        BookingFooter(b)
                     }
                 }
                     }
                 }
-                if (b.screen == Screen.Home) Box(Modifier.align(Alignment.BottomCenter)) { Tabs(openRtl) }
-                if (b.busy.isNotEmpty() && !b.connecting)
+                // Paying says so on its own page.
+                if (b.busy.isNotEmpty() && !b.connecting && b.screen != Screen.Payment)
                     Box(
                         Modifier.fillMaxSize().background(Gray.copy(alpha = .88f)).clickable(
                             interactionSource = null,
@@ -277,7 +271,8 @@ internal fun App(b: Booking, shown: Boolean = true, openRtl: () -> Unit = {}) {
                         }
                     }
             }
-        b.challenge?.let { BankPrompt(it) }
+        BankCheckPage(b.card)
+        BankQuestions(b.card)
         if (b.error.isNotBlank())
             AlertDialog(
                 { b.error = "" },

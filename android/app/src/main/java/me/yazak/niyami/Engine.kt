@@ -8,9 +8,6 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.*
 
 fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
@@ -64,7 +61,7 @@ class Engine(
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     private val scripts =
-        listOf("catalog", "driveForm", "extract", "engineContext", "ajax", "handoff", "check", "showCheck")
+        listOf("catalog", "driveForm", "extract", "engineContext", "ajax", "handoff", "book", "check", "showCheck")
             .associateWith {
                 web.context.assets.open("$it.js").bufferedReader().use { reader ->
                     reader.readText()
@@ -116,6 +113,16 @@ class Engine(
             }
         web.webChromeClient =
             object : WebChromeClient() {
+                override fun onJsBeforeUnload(
+                    view: WebView,
+                    url: String,
+                    message: String,
+                    result: JsResult,
+                ): Boolean {
+                    result.confirm()
+                    return true
+                }
+
                 override fun onJsAlert(
                     view: WebView,
                     url: String,
@@ -450,8 +457,14 @@ class Engine(
         val start = android.os.SystemClock.elapsedRealtime()
         bankLink = null
         waitingForBank = true
+        var seen = ""
         try {
-            web.postUrl(target, encode(values))
+            val sent =
+                js(
+                    "(function(action,fields){${scripts["book"]}})(${JSONObject.quote(target)},${JSONObject(values)})"
+                )
+            // Only when nothing was sent, as it can only be sent once.
+            if (sent == "elsewhere") web.postUrl(target, encode(values))
             waitUntil(300) {
                 val current = web.url?.toHttpUrlOrNull()
                 if (current != null && transactionId(current) != null) bankLink = current
@@ -460,11 +473,19 @@ class Engine(
                 // Never expose the old PURC submit button or resubmit BookTripPlan.
                 if (elapsed > 1500) {
                     val state = js("(function(){${scripts.getValue("handoff")}})()")
+                    val step = "$state at ${current?.host} ${current?.encodedPath?.substringBefore(';')?.substringAfterLast('/')}"
+                    if (step != seen) android.util.Log.i("NiyamiPay", "hand-off: $step after ${elapsed / 1000} s")
+                    seen = step
                     if (state == "pending" || (elapsed > 30000 && state == "review"))
                         throw PaymentUnavailable(
                             "This booking may have a pending payment. Check Manage Booking on Maldivian’s website before trying again."
                         )
-                    reveal(elapsed > 30000 && state == "terms")
+                    if (elapsed > 5000 && state.startsWith("refused"))
+                        throw PaymentUnavailable(
+                            "Maldivian didn't open the payment. ${state.removePrefix("refused").trim()} Check Manage Booking on its website."
+                        )
+                    // Whatever the airline shows instead of its payment can only be answered there.
+                    reveal(elapsed > 30000 && state in listOf("terms", "airline", "other"))
                 }
                 false
             }
@@ -501,21 +522,8 @@ class Engine(
                 )
             )
         val target = url("BookTripPlan") + "?X-Accept-Charset=iso-8859-1"
-        if (native) {
-            val cookies = engineCookies(target)
-            bank.begin(
-                Request.Builder()
-                    .url(target)
-                    .header("Cookie", cookies)
-                    .post(
-                        encode(values)
-                            .toRequestBody("application/x-www-form-urlencoded".toMediaType())
-                    )
-                    .build()
-            )
-        } else {
-            bank.loadAt(webCheckout(target, values, reveal))
-        }
+        // The browser holds the airline's session, and the page before the bank's needs it.
+        bank.loadAt(webCheckout(target, values, reveal))
     }
 
     suspend fun confirm(bank: Bank): Boolean {

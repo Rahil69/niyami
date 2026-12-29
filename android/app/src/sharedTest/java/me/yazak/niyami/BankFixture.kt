@@ -22,31 +22,13 @@ class BankFixture {
         OkHttpClient.Builder().addInterceptor { chain ->
             // All requests terminate here. Never open a socket during payment tests.
             val req = chain.request()
-            val path =
-                if (req.url.encodedPath.contains("/BookTripPlan.action;")) "/book"
-                else req.url.encodedPath
+            val path = req.url.encodedPath
             val body = Buffer().apply { req.body?.writeTo(this) }.readUtf8()
             assertFalse(body.contains(card))
-            if (req.url.encodedPath.contains("/BookTripPlan.action;")) {
-                assertTrue(body.contains("PAGE_TICKET=hold"))
-                assertTrue(body.contains("REC_LOC=TEST01"))
-                assertTrue(body.contains("PAYMENT_TYPE=EXT"))
-            }
             val response =
                 Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
             val text =
                 when (path) {
-                    "/book" ->
-                        """<form action="https://maldivian.aero/EXTMPI/payment.action"><input name="ENC" value="signed"></form>"""
-                    "/EXTMPI/payment.action" -> {
-                        assertEquals("ENC=signed", body)
-                        """<form action="/agree"><input id="terms_agree" name="terms_agree"></form>"""
-                    }
-                    "/agree" -> {
-                        assertEquals("terms_agree=on", body)
-                        response.code(302).header("Location", gateway)
-                        ""
-                    }
                     "/$id/paynow" ->
                         if (paidOnArrival)
                             """<script>window.appData = {"transaction":{"state":"CONFIRMED"}}</script>"""

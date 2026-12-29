@@ -77,7 +77,7 @@ import me.yazak.niyami.rtl.domain.shortCode
 import me.yazak.niyami.support.FormSection
 import me.yazak.niyami.support.RowDivider
 import me.yazak.niyami.support.Theme
-import me.yazak.niyami.support.WalletCard
+import me.yazak.niyami.support.WalletTicket
 
 private val WHEN = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.UK).withZone(ZoneId.of("Indian/Maldives"))
 
@@ -87,17 +87,17 @@ private fun moment(millis: Long) = WHEN.format(Instant.ofEpochMilli(millis))
 private fun BoughtTicket.name() =
     title ?: passes.firstOrNull()?.type ?: stringResource(if (service == Service.BUS) R.string.bus_ticket else R.string.ferry_ticket)
 
-/** Every ticket that was bought, with those that can still be used first. */
+/** Every ticket that was bought on this page, with those that can still be used first. */
 @Composable
 fun TicketsScreen(model: RtlModel, back: () -> Unit) {
     val kept by model.wallet.tickets.collectAsState()
     val now = System.currentTimeMillis()
-    val (old, current) = kept.filter { it.paid }.partition { it.expired(now) }
+    val (old, current) = kept.filter { it.paid && it.service.isIn(model.mode) }.partition { it.expired(now) }
 
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(back, Modifier.padding(start = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-            Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.my_tickets)) }
+            Box(Modifier.weight(1f)) { PageTitle(stringResource(if (model.mode == Mode.BUSES) R.string.bus_tickets else R.string.ferry_tickets)) }
         }
         if (current.isEmpty() && old.isEmpty()) {
             Notice(stringResource(R.string.no_bought), stringResource(R.string.no_bought_detail))
@@ -149,22 +149,20 @@ private fun TicketPass(ticket: BoughtTicket, expired: Boolean, strong: Boolean, 
     )
 }
 
-/** The same for the wallet under the search. */
+/** What shows of it in the wallet under the search. */
 @Composable
-fun TicketInShort(ticket: BoughtTicket, onOpen: () -> Unit) {
+internal fun inWallet(ticket: BoughtTicket): WalletTicket {
     val boat = ticket.service != Service.BUS
     val from = ticket.from
     val to = ticket.to
     val until = ticket.until
-    WalletCard(
-        title = if (from != null && to != null) stringResource(R.string.ferry_ticket) else ticket.name(),
-        icon = { painterResource(if (boat) R.drawable.ic_boat else R.drawable.ic_bus) },
-        names = if (from != null && to != null) shortCode(from) to shortCode(to)
+    val trip = from != null && to != null
+    return WalletTicket(
+        names = if (trip) shortCode(from) to shortCode(to)
         else stringResource(if (boat) R.string.ferry_short else R.string.bus_short) to stringResource(R.string.rtl_short),
-        details = if (from != null && to != null) from to to else "" to "",
-        first = stringResource(if (until == null) R.string.bought_on else R.string.valid_to) to moment(until ?: ticket.boughtAt),
-        last = stringResource(R.string.paid_price) to (ticket.price ?: ticket.passes.firstOrNull()?.price ?: "–"),
-        onClick = onOpen,
+        details = if (trip) from to to else "" to "",
+        date = until?.let { stringResource(R.string.until, moment(it)) } ?: moment(ticket.boughtAt),
+        icon = painterResource(if (boat) R.drawable.ic_boat else R.drawable.ic_bus),
     )
 }
 

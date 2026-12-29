@@ -18,6 +18,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import java.time.LocalDate
+import me.yazak.niyami.support.BeaconButton
+import me.yazak.niyami.support.NiyamiTheme
 
 @Composable
 private fun Field(p: Passenger, key: String, label: String, valid: Boolean = p.valid(key)) {
@@ -171,7 +173,7 @@ private fun SavedMenu(b: Booking, p: Passenger) {
 }
 
 @Composable
-fun PassengerScreens(b: Booking, card: CardDraft) {
+fun PassengerScreens(b: Booking) {
     when (b.screen) {
         Screen.Saved -> {
             if (b.store.people.isEmpty())
@@ -217,7 +219,7 @@ fun PassengerScreens(b: Booking, card: CardDraft) {
             }
             Contact(b.contact)
         }
-        Screen.Payment -> CardPayment(b, card)
+        Screen.Payment -> CardScreen(b)
         Screen.Review -> Review(b)
         Screen.Confirmed -> {
             Column(
@@ -318,14 +320,14 @@ private fun Review(b: Booking) {
         }
     }
     Text(
-        "Continuing holds the seats and opens the secure card page. This can't be undone.",
+        "Next you pay by card, here in Niyami. Continuing holds the seats, which can't be undone.",
         Modifier.background(Wash, Round).padding(14.dp),
         Accent,
     )
 }
 
 @Composable
-fun BookingFooter(b: Booking, card: CardDraft) {
+fun BookingFooter(b: Booking) {
     var confirm by remember { mutableStateOf(false) }
     if (
         b.screen !in
@@ -349,8 +351,18 @@ fun BookingFooter(b: Booking, card: CardDraft) {
                     b.submit()
                 }
             Screen.Payment ->
-                if (!b.paymentSent) Action("Pay now", card.valid) { card.submit(b) }
-                else Action("Done") { b.back() }
+                NiyamiTheme {
+                    val paying = b.busy.isNotEmpty()
+                    if (b.paymentSent && !paying) BeaconButton("Check payment", b::checkPayment)
+                    else
+                        BeaconButton(
+                            "Pay ${b.bank?.total.orEmpty()}",
+                            b::pay,
+                            enabled = b.card.isValid,
+                            busy = paying,
+                            icon = Icons.Default.CreditCard,
+                        )
+                }
             Screen.Confirmed -> Action("Done") { b.back() }
             Screen.Review ->
                 Action("Continue to payment", b.accepted && !b.committed) { confirm = true }
@@ -361,7 +373,7 @@ fun BookingFooter(b: Booking, card: CardDraft) {
         AlertDialog(
             { confirm = false },
             title = { Text("Hold seats and continue?") },
-            text = { Text("Seats are held and you'll pay by card on the airline's secure page.") },
+            text = { Text("Maldivian holds your seats, and then you pay by card here in Niyami.") },
             confirmButton = {
                 TextButton({
                     confirm = false
