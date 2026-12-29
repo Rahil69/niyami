@@ -175,22 +175,26 @@ struct SearchView: View {
                 tile(icon: "arrow.left.arrow.right", value: vm.tripType == .round ? "Return" : "One way")
             }.buttonStyle(.plain)
             Button { sheet = .passengers } label: {
-                tile(icon: "person.2.fill", value: "\(vm.passengers.total) People")
+                tile(icon: "person.2", value: "\(vm.passengers.total) People")
             }.buttonStyle(.plain)
             Button { sheet = .date } label: {
                 tile(icon: "calendar", value: Self.dateFmt.string(from: vm.departDate))
             }.buttonStyle(.plain)
         }
+        .padding(.bottom, 22)
     }
 
     private func tile(icon: String, value: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.accent)
-                .frame(width: 42, height: 42).background(Circle().fill(Theme.accentWash))
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .light))
+                .foregroundStyle(Theme.inkDim)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Theme.surfaceHi))
             Text(value).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .padding(.vertical, 28)
         .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
     }
 
