@@ -98,8 +98,9 @@ struct NativeEngineProbe {
             || b.contains("request unsuccessful") || b.contains("reese84")
             || b.contains("enable javascript and cookies to continue")
         if challenge { return .challenge }
-        if b.contains("pagedefinitionconfig") || b.contains("/plnext/")
-            || b.contains("maldivianaero") { return .engine }
+        // Only the booking SPA carries pageDefinitionConfig — the marketing
+        // homepage links to /plnext/ too, so don't match on that.
+        if b.contains("pagedefinitionconfig") { return .engine }
         if b.contains("og:") || b.contains("wp-content") || b.contains("maldivian airlines") {
             return .marketing
         }
