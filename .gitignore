@@ -6,3 +6,6 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Local dev browser profile (not source)
+.chrome-profile/
