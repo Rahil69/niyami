@@ -122,8 +122,8 @@ struct SearchView: View {
                 let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
+                    .font(.system(size: 15, weight: .regular)).foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
                     .background(Circle().fill(Theme.accent))
             }
             .buttonStyle(.plain)
@@ -159,7 +159,7 @@ struct SearchView: View {
         return HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.system(size: 22, weight: .regular))
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
                     .frame(width: 30, height: 44)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
