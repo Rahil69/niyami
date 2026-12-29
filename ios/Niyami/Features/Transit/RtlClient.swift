@@ -35,6 +35,8 @@ protocol RtlTransport: Sendable {
     func tickets(_ lineId: String) async throws -> Tickets
     /// Places a REAL order with RTL and returns its BML payment link. Never retried.
     func buy(_ order: TicketOrder) async throws -> PlacedOrder
+    /// Live bus positions for several routes at once (best effort; empty on failure).
+    func liveBuses(_ lineIds: [String]) async -> [String: [Vehicle]]
 }
 
 actor RtlClient: RtlTransport {
@@ -173,5 +175,20 @@ actor RtlClient: RtlTransport {
               let url = RtlReply.paymentURL(p) else { throw TransportError.unexpected }
 
         return PlacedOrder(bookingId: RtlReply.stringValue(rawId), paymentURL: url)
+    }
+
+    func liveBuses(_ lineIds: [String]) async -> [String: [Vehicle]] {
+        let lines = ((try? await busLines()) ?? []).filter { lineIds.contains($0.id) }
+        return await withTaskGroup(of: (String, [Vehicle]).self) { group in
+            for line in lines {
+                group.addTask {
+                    let v = (try? await self.positions(body: ["routeCode": line.code])) ?? []
+                    return (line.id, v)
+                }
+            }
+            var out: [String: [Vehicle]] = [:]
+            for await (id, vehicles) in group where !vehicles.isEmpty { out[id] = vehicles }
+            return out
+        }
     }
 }

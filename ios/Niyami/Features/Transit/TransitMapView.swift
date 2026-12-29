@@ -28,6 +28,17 @@ struct VehiclePin: Identifiable, Equatable {
     }
 }
 
+/// A stop on the map.
+struct StopPin: Identifiable, Equatable {
+    let id: String
+    let coordinate: CLLocationCoordinate2D
+    let color: UIColor
+
+    static func == (a: StopPin, b: StopPin) -> Bool {
+        a.id == b.id && a.coordinate.latitude == b.coordinate.latitude && a.coordinate.longitude == b.coordinate.longitude
+    }
+}
+
 /// The app's map tile style — OpenMapTiles vector, free and keyless.
 let transitStyleURL = URL(string: "https://tiles.openfreemap.org/styles/positron")!
 
@@ -36,6 +47,7 @@ struct TransitMapView: UIViewRepresentable {
     var zoom: Double
     var showsUser: Bool = true
     var vehicles: [VehiclePin] = []
+    var stops: [StopPin] = []
     var pathSegments: [[CLLocationCoordinate2D]] = []
     var pathColor: UIColor = UIColor(red: 0.29, green: 0.34, blue: 0.84, alpha: 1)
 
@@ -59,7 +71,7 @@ struct TransitMapView: UIViewRepresentable {
     func updateUIView(_ map: MLNMapView, context: Context) {
         map.showsUserLocation = showsUser
         context.coordinator.pathColor = pathColor
-        context.coordinator.apply(vehicles: vehicles, path: pathSegments)
+        context.coordinator.apply(vehicles: vehicles, stops: stops, path: pathSegments)
         context.coordinator.recenterIfNeeded(to: center, zoom: zoom)
     }
 
@@ -69,8 +81,10 @@ struct TransitMapView: UIViewRepresentable {
         var lastCenter: CLLocationCoordinate2D?
 
         private var vehicleAnnotations: [VehicleAnnotation] = []
+        private var stopAnnotations: [StopAnnotation] = []
         private var pathAnnotations: [MLNPolyline] = []
         private var lastVehicles: [VehiclePin] = []
+        private var lastStops: [StopPin] = []
         private var lastPathCount = -1
 
         func recenterIfNeeded(to c: CLLocationCoordinate2D, zoom: Double) {
@@ -83,8 +97,17 @@ struct TransitMapView: UIViewRepresentable {
             }
         }
 
-        func apply(vehicles: [VehiclePin], path: [[CLLocationCoordinate2D]]) {
+        func apply(vehicles: [VehiclePin], stops: [StopPin], path: [[CLLocationCoordinate2D]]) {
             guard let map else { return }
+            if stops != lastStops {
+                lastStops = stops
+                if !stopAnnotations.isEmpty { map.removeAnnotations(stopAnnotations) }
+                let anns = stops.map { s -> StopAnnotation in
+                    let a = StopAnnotation(); a.coordinate = s.coordinate; a.color = s.color; return a
+                }
+                if !anns.isEmpty { map.addAnnotations(anns) }
+                stopAnnotations = anns
+            }
             if vehicles != lastVehicles {
                 lastVehicles = vehicles
                 if !vehicleAnnotations.isEmpty { map.removeAnnotations(vehicleAnnotations) }
@@ -114,6 +137,20 @@ struct TransitMapView: UIViewRepresentable {
         // MARK: MLNMapViewDelegate
 
         func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
+            if let s = annotation as? StopAnnotation {
+                let id = "stop"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: id)
+                    ?? MLNAnnotationView(reuseIdentifier: id)
+                view.frame = CGRect(x: 0, y: 0, width: 12, height: 12)
+                view.subviews.forEach { $0.removeFromSuperview() }
+                let dot = UIView(frame: view.bounds)
+                dot.backgroundColor = .white
+                dot.layer.cornerRadius = 6
+                dot.layer.borderWidth = 3
+                dot.layer.borderColor = s.color.cgColor
+                view.addSubview(dot)
+                return view
+            }
             guard let v = annotation as? VehicleAnnotation else { return nil }
             let id = "vehicle"
             let size: CGFloat = v.isNearest ? 36 : 24
@@ -154,4 +191,20 @@ final class VehicleAnnotation: NSObject, MLNAnnotation {
     var color: UIColor = .systemBlue
     var isNearest = false
     var systemImage = "bus.fill"
+}
+
+final class StopAnnotation: NSObject, MLNAnnotation {
+    var coordinate = CLLocationCoordinate2D()
+    var color: UIColor = .systemBlue
+}
+
+extension UIColor {
+    /// RTL route colours arrive as "#rrggbb".
+    convenience init(rtlHex: String) {
+        let s = rtlHex.hasPrefix("#") ? String(rtlHex.dropFirst()) : rtlHex
+        let v = UInt64(s, radix: 16) ?? 0x0B57D0
+        self.init(red: CGFloat((v >> 16) & 0xFF) / 255,
+                  green: CGFloat((v >> 8) & 0xFF) / 255,
+                  blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
 }
