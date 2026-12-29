@@ -1,4 +1,13 @@
 .gradle/
 .kotlin/
 .idea/
+build/
 local.properties
+*.iml
+*.jks
+*.keystore
+.DS_Store
+
+# Booking captures hold passport numbers and contact details
+docs/maldivianapi/tmp/
+docs/maldivian/

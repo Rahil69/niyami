@@ -1,0 +1,198 @@
+package me.yazak.niyami.rtl
+
+import me.yazak.niyami.support.ChoiceSheet
+import androidx.compose.material.icons.outlined.ConfirmationNumber
+import me.yazak.niyami.support.OptionTile
+import me.yazak.niyami.support.OptionTiles
+import androidx.compose.material.icons.outlined.People
+import me.yazak.niyami.rtl.domain.Place
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+import me.yazak.niyami.rtl.R
+import me.yazak.niyami.rtl.domain.FerryTrip
+import me.yazak.niyami.rtl.domain.Line
+import me.yazak.niyami.rtl.domain.Now
+import me.yazak.niyami.rtl.domain.Service
+import me.yazak.niyami.rtl.domain.TicketOrder
+import me.yazak.niyami.rtl.domain.TicketType
+import me.yazak.niyami.rtl.domain.Tickets
+import me.yazak.niyami.rtl.domain.isEmail
+import me.yazak.niyami.rtl.domain.tidy
+import me.yazak.niyami.support.BottomAction
+import me.yazak.niyami.support.FormSection
+import me.yazak.niyami.support.StepperRow
+import me.yazak.niyami.support.TextRow
+import me.yazak.niyami.support.Theme
+
+/** Orders tickets, which are then paid for on RTL's own page. */
+@Composable
+fun TicketScreen(line: Line, trips: List<FerryTrip>?, now: Now, model: RtlModel) {
+    DisposableEffect(Unit) { onDispose(model::clearOrderError) }
+    if (line.service == Service.ATOLL_FERRY) return FerryTicketScreen(line, trips, now, model)
+    val tickets = rememberLoaded("tickets ${line.id}") { model.rtl.tickets(line.id) }
+    Show(tickets, stringResource(R.string.loading_tickets)) {
+        if (it.types.isEmpty()) {
+            Notice(
+                stringResource(R.string.no_tickets),
+                stringResource(R.string.no_tickets_detail),
+                stringResource(R.string.back_to_route),
+                model::back,
+            )
+        } else {
+            Order(line, it, model)
+        }
+    }
+}
+
+@Composable
+private fun Order(line: Line, tickets: Tickets, model: RtlModel) {
+    var code by rememberSaveable { mutableStateOf(tickets.types.first().code) }
+    var count by rememberSaveable { mutableIntStateOf(1) }
+    var from by rememberSaveable { mutableStateOf<String?>(null) }
+    var to by rememberSaveable { mutableStateOf<String?>(null) }
+    var email by rememberSaveable { mutableStateOf("") }
+    var checked by rememberSaveable { mutableStateOf(false) }
+    val busy = model.ordering
+    val type = tickets.types.find { it.code == code } ?: tickets.types.first()
+    val fare = if (type.fares.isEmpty()) type.fare else type.fares.find { it.from == from && it.to == to }?.fare
+    val badEmail = checked && !isEmail(email.trim())
+    var sheet by remember { mutableStateOf<TicketSheet?>(null) }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Theme.gutter, vertical = 12.dp),
+            Arrangement.spacedBy(20.dp),
+        ) {
+            OptionTiles {
+                OptionTile(rememberVectorPainter(Icons.Outlined.ConfirmationNumber), type.name, !busy) { sheet = TicketSheet.TYPE }
+                OptionTile(rememberVectorPainter(Icons.Outlined.People), pluralStringResource(R.plurals.ticket_count, count, count), !busy) { sheet = TicketSheet.COUNT }
+                OptionTile(rememberVectorPainter(Icons.Outlined.Schedule), stringResource(R.string.times), !busy) { model.open(Screen.Route(line.id, full = true)) }
+            }
+            if (type.fares.isNotEmpty()) {
+                Journey(type, from, to, !busy) { start, end ->
+                    from = start
+                    to = end
+                }
+            }
+            FormSection {
+                TextRow(
+                    stringResource(R.string.email), email, { email = it },
+                    hint = stringResource(R.string.email_help).takeIf { badEmail },
+                    keyboard = KeyboardType.Email,
+                    autofill = ContentType.EmailAddress,
+                    enabled = !busy,
+                    help = stringResource(R.string.email_order),
+                )
+            }
+            TicketStub(line, "$count × ${type.name}", fare?.let { money(it * count) })
+            Problem(model.orderError?.let { stringResource(R.string.not_charged, it.text()) })
+            Muted(stringResource(R.string.pay_on_rtl))
+        }
+        BottomAction(
+            stringResource(R.string.continue_to_payment),
+            onClick = {
+                checked = true
+                if (isEmail(email.trim())) model.order(TicketOrder(line.id, type.code, count, email.trim(), from, to))
+            },
+            enabled = fare != null,
+            busy = busy,
+        )
+    }
+    when (sheet) {
+        TicketSheet.TYPE -> ChoiceSheet(stringResource(R.string.ticket), stringResource(R.string.cancel), { sheet = null }) {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+                for (item in tickets.types) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .selectable(item == type, role = Role.RadioButton) {
+                                if (item != type) {
+                                    code = item.code
+                                    from = null
+                                    to = null
+                                }
+                                sheet = null
+                            }
+                            .padding(horizontal = Theme.gutter, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(item == type, null)
+                        Text(item.name, Modifier.weight(1f), style = Theme.body)
+                        item.fare?.let { Text(stringResource(R.string.price, fareText(it)), style = Theme.body.tabular(), color = Theme.inkDim) }
+                    }
+                }
+            }
+        }
+        TicketSheet.COUNT -> ChoiceSheet(stringResource(R.string.ticket_number), stringResource(R.string.done), { sheet = null }) {
+            StepperRow(stringResource(R.string.tickets), count, 1..tickets.maxTickets) { count = it }
+        }
+        null -> Unit
+    }
+}
+
+private enum class TicketSheet { TYPE, COUNT }
+
+@Composable
+fun money(amount: Double) = stringResource(R.string.price, "%,.2f".format(Locale.UK, amount))
+
+/** Where a ticket priced by distance is from and to. Only offers places that RTL sells a journey between. */
+@Composable
+private fun Journey(
+    type: TicketType,
+    from: String?,
+    to: String?,
+    enabled: Boolean,
+    onChange: (String?, String?) -> Unit,
+) {
+    fun sells(start: String?, end: String?) = type.fares.any { it.from == start && it.to == end }
+    val origins = type.places.filter { place -> type.fares.any { it.from == place.code } }
+    val destinations = type.places.filter { place ->
+        type.fares.any { it.to == place.code && (from == null || it.from == from) }
+    }
+    fun spot(place: Place) = Spot(place.code, tidy(place.name))
+    val starts = origins.map(::spot)
+    val ends = destinations.map(::spot)
+    PlacePicker(
+        starts.find { it.id == from },
+        type.places.find { it.code == to }?.let(::spot),
+        starts, ends,
+        canSwap = sells(to, from),
+        onSwap = { onChange(to, from) },
+        enabled = enabled,
+        onFrom = { onChange(it.id, to.takeIf { end -> sells(it.id, end) }) },
+        onTo = { onChange(from, it.id) },
+    )
+}
