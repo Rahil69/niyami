@@ -469,6 +469,21 @@ final class WebViewDriver {
         }
     }
 
+    // MARK: - Native-URLSession experiment (option 2)
+
+    /// The WebView's own User-Agent. A URLSession replay must send exactly this:
+    /// Cloudflare binds `cf_clearance` to the UA (and the TLS fingerprint, which
+    /// we can't match — the whole point of the probe).
+    func userAgent() async -> String? {
+        (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String
+    }
+
+    /// Every maldivian.aero cookie minted in the WebView — `cf_clearance`,
+    /// `__cf_bm`, `JSESSIONID`, … — to replay from URLSession.
+    func engineCookies() async -> [HTTPCookie] {
+        await allCookies().filter { $0.domain.contains("maldivian.aero") }
+    }
+
     /// Wipe every stored cookie and cache so the next load negotiates a fresh
     /// Cloudflare clearance. A persisted `cf_clearance`/`__cf_bm` from a flagged
     /// session makes the challenge "sticky" across launches; clearing it is the
