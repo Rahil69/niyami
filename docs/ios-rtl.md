@@ -84,13 +84,22 @@ shared Bank of Maldives card client (`BmlCardPayClient`, already on iOS).
 ## Stages
 
 - [x] **1 — Restructure + foundation.** Remove the hub; flight search is root;
-      top bar switches Flights/Bus/Ferry/Taxi. RTL domain models ported. Bus/
-      Ferry pages show a live MapKit map of Greater Malé with a routes sheet
-      (empty state for now). Taxi placeholder. This doc.
-- [ ] **2 — Data layer.** Port `Transport` (`RtlClient`) to a Swift
-      `URLSession` client: `lines`, `line`, `live`, `stop`, `tickets`.
-- [ ] **3 — Bus screens.** Route list/search, route detail (path + live buses),
-      stop board (departures), bus ticket purchase → BML payment.
+      top bar switches Flights/Bus/Ferry/Taxi. RTL domain models ported. Taxi
+      placeholder. This doc.
+- [x] **2 — Bus data layer.** `RtlClient` (a Swift `URLSession` actor) +
+      `RtlReply` parse RTL's bus backend: `busLines` (`/v2/bus/routedetails`),
+      `line` road shape (`/v2/bus/roadshape`), `liveLine` positions
+      (`/v3/bus/livedata`, fallback `/v1/bus/livecoordinates`) and ETAs
+      (`/v1/bus/eta`), and `stop` boards derived from the routes. `RtlStore`
+      holds them for the UI. `RtlTransport` is a protocol so a fake can be
+      injected in tests.
+- [x] **3 — Bus screens (live).** `RtlBrowseView` lists every route (colour,
+      name, area, stop count) with search, over the map. `RtlRouteView` draws
+      the road-shape path, every stop and **live bus positions** (auto-refresh
+      every 5 s) with a timetable list. `RtlStopView` is the stop board: each
+      calling route with its departures.
+- [ ] **3b — Bus tickets.** `tickets`/`buy` (`/v1/bus/productdetails`,
+      `/v2/bus/bookticket`, `/v2/bus/payment`) → BML card payment.
 - [ ] **4 — Ferry.** `ferrySchedules`/`liveFerries`/`track`, plus
       `FerryBooking`: journeys, seat selection, hold, passenger check, pay.
 - [ ] **5 — Wallet.** Saved RTL tickets with QR codes, alongside flight tickets.
