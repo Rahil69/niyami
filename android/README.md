@@ -25,6 +25,20 @@ Turnstile and an engine browser check. Niyami drives a **hidden WebView** throug
 flow and draws **Jetpack Compose** screens on top. The WebView is only shown when Turnstile
 wants a tap, or if the payment hand-off gets stuck.
 
+That page takes more memory than the rest of the app, so `SaveBrowser` in `MainActivity.kt` unloads it on
+the other pages and in the background, but never during a search, booking or payment.
+
+What keeps a search quick, mostly on slow phones:
+
+- The airports of the last time are kept in `airports.json`, so the app can be used at once.
+- The home page and its check are made ready while the person is still choosing, and renewed before the
+  check's pass runs out. The page must count as visible for that: Android slows hidden ones too much.
+- `PageWeight.kt` leaves out what is never seen: the home page's pictures, fonts and trackers, and the
+  program of the results page. The check, the airline's own scripts and all payment pages are untouched.
+- `onlySearch.js` removes the unused "manage booking" and "check in" forms, each of which runs its own check.
+
+`adb logcat -s NiyamiSearch` shows how long each part took, without what was searched.
+
 ## Build and run
 
 Open the folder in Android Studio, or:

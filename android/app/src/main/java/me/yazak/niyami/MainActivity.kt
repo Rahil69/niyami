@@ -29,7 +29,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import me.yazak.niyami.rtl.Mode
 import me.yazak.niyami.rtl.RtlApp
 import me.yazak.niyami.rtl.RtlModel
@@ -173,11 +179,40 @@ fun DateButton(
     }
 }
 
+/**
+ * The airline's page takes more memory than all the rest, so it is only kept while it can be needed.
+ * It is never touched while a search, booking or payment is going on.
+ */
+@Composable
+private fun SaveBrowser(b: Booking, shown: Boolean) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(b, b.idle, b.engine.web, shown, lifecycle) {
+        if (!b.idle) return@LaunchedEffect
+        if (!shown) return@LaunchedEffect b.engine.release()
+        lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().collectLatest { onScreen ->
+            if (onScreen) {
+                // Nobody chooses a flight for longer than this without a pause.
+                repeat(4) { round ->
+                    b.engine.warm()
+                    if (round == 0) b.refreshAirports()
+                    val left = b.engine.checkAhead()
+                    b.engine.rest()
+                    delay(left.coerceAtLeast(30_000))
+                }
+            } else {
+                delay(60_000)
+                if (b.idle) b.engine.release()
+            }
+        }
+    }
+}
+
 @Composable
 internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {}) {
     // The app opens on the search, so going back from there leaves it.
     BackHandler(b.screen != Screen.Search || (b.busy.isNotEmpty() && !b.connecting)) { b.back() }
     LaunchedEffect(b) { if (b.airports.isEmpty()) b.open() }
+    SaveBrowser(b, shown)
     Box(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(Gray, Color(0xffe7e9ef))))
@@ -199,15 +234,17 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
                     }
                     TextButton(b::back) { Text("Cancel") }
                 }
+            key(b.engine.web) {
             AndroidView(
                 { ctx -> android.widget.FrameLayout(ctx).apply { addView(b.engine.web) } },
                 Modifier.fillMaxSize(),
                 update = {
                     // A hidden page is slowed down, and then the airline's check can't finish.
                     it.visibility =
-                        if (b.browser || b.busy.isNotEmpty()) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                        if (b.browser || b.busy.isNotEmpty() || b.engine.checking) android.view.View.VISIBLE else android.view.View.INVISIBLE
                 },
             )
+            }
         }
         if (!b.browser)
             Box(
@@ -317,26 +354,11 @@ private fun Options(b: Booking) {
         IconButton({ menu = true }) { Icon(Icons.Default.MoreHoriz, "Options") }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(
-                { Text("Reset browser (clear cookies)") },
+                { Text("Reconnect to Maldivian") },
                 {
                     menu = false
                     b.open(true)
                 },
-            )
-            DropdownMenuItem(
-                { Text("Run native probe (experiment)") },
-                {
-                    menu = false
-                    b.runStep("Checking connection…") { b.copyDiagnostic(b.engine.probe()) }
-                },
-            )
-            DropdownMenuItem(
-                { Text("Native engine (fare + passenger)") },
-                {
-                    b.engine.native = !b.engine.native
-                    menu = false
-                },
-                trailingIcon = { Checkbox(b.engine.native, null) },
             )
             DropdownMenuItem(
                 { Text("Saved passengers") },

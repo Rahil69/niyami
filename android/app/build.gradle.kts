@@ -33,6 +33,9 @@ android {
 
     buildFeatures { compose = true }
 
+    // Tables for ciphers that no ticket document uses, brought by the PDF reader.
+    packaging { resources.excludes += "org/bouncycastle/pqc/**" }
+
     sourceSets {
         getByName("test").kotlin.directories.add("src/sharedTest/java")
         getByName("androidTest").kotlin.directories.add("src/sharedTest/java")

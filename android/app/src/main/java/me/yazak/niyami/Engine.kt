@@ -4,7 +4,11 @@ import android.webkit.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -17,6 +21,17 @@ fun JSONObject.obj(key: String) = optJSONObject(key) ?: JSONObject()
 fun JSONObject.list(key: String) = optJSONArray(key)?.objects().orEmpty()
 
 fun JSONObject.str(key: String) = if (isNull(key)) "" else optString(key)
+
+/** What the airline's error page says, or null when it only says that nothing flies that day. */
+fun JSONObject.searchError(): String? {
+    val errors = obj("errorList").obj("globalErrors").let { it.list("E") + it.list("F") }
+    if (errors.any { it.str("code") == "9200" }) return null
+    val said =
+        errors.firstNotNullOfOrNull { e ->
+            e.str("localizedMessage").ifBlank { e.str("message") }.replace(Regex("\\s*\\([\\d\\s\\[\\]]+\\)\\s*$"), "").ifBlank { null }
+        }
+    return "Maldivian couldn't search: ${said ?: "it didn't say why."} Try again in a moment."
+}
 
 data class Fare(
     val reco: String,
@@ -56,12 +71,20 @@ private const val home = "https://maldivian.aero/"
 
 class FareExpired : Exception()
 
+// The check's pass lasts five minutes from when it is given, which is after the page was asked for.
+private const val CHECK_LASTS = 285_000L
+private const val RENEW_AFTER = 240_000L
+
 class Engine(
-    val web: WebView,
+    first: WebView,
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
+    /** Another one after Android has closed it to free memory. */
+    var web by mutableStateOf(first)
+        private set
+
     private val scripts =
-        listOf("catalog", "driveForm", "extract", "engineContext", "ajax", "handoff", "book", "check", "showCheck")
+        listOf("catalog", "driveForm", "extract", "engineContext", "ajax", "handoff", "book", "check", "onlySearch", "showCheck")
             .associateWith {
                 web.context.assets.open("$it.js").bufferedReader().use { reader ->
                     reader.readText()
@@ -83,6 +106,10 @@ class Engine(
     private var unreachable = false
 
     init {
+        prepare(web)
+    }
+
+    private fun prepare(web: WebView) {
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -92,6 +119,24 @@ class Engine(
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient =
             object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val address = request.url.toString()
+                    val unused =
+                        !request.isForMainFrame &&
+                            ((atHome && isDeadWeight(address)) || (onlyReading && isBookingInterface(address)))
+                    return if (unused) nothing() else null
+                }
+
+                override fun onPageCommitVisible(view: WebView, url: String) {
+                    if (atHome) view.evaluateJavascript("(function(){${scripts["onlySearch"]}})()", null)
+                    else if (onlyReading) took(url.substringBefore('?').substringBefore(';').substringAfterLast('/'), submitted)
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    replace(view)
+                    return true
+                }
+
                 override fun onReceivedError(
                     view: WebView,
                     request: WebResourceRequest,
@@ -135,9 +180,115 @@ class Engine(
             }
     }
 
+    /** When the airline's home page was last asked for, or 0 when another page has taken its place. */
+    @Volatile private var askedHome = 0L
+    private val atHome
+        get() = askedHome != 0L
+
+    /** Until when a request to give up held seats is left alone. */
+    private var letGoUntil = 0L
+
+    /** The flights are read from the text of the airline's results page, which is never shown. */
+    @Volatile private var onlyReading = false
+    private var submitted = 0L
+
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+
+    /** Quiets a page that nobody uses: it polls and animates even when it can't be seen. */
+    fun rest() = web.onPause()
+
+    fun wake() = web.onResume()
+
+    /** Gives back the memory of the airline's page, which is more than the rest of the app takes. */
+    suspend fun release() {
+        delay(letGoUntil - now())
+        if (web.url == null || web.url == "about:blank") return
+        web.onResume()
+        web.stopLoading()
+        askedHome = 0
+        web.loadUrl("about:blank")
+    }
+
+    /** Loads the home page ahead of a search, so that its check is done by then. */
+    suspend fun warm() {
+        web.onResume()
+        delay(letGoUntil - now())
+        if (!atHome || unreachable || now() - askedHome > RENEW_AFTER) loadHome()
+    }
+
+    /** The page's check is on its way. It only finishes while Android counts the page as visible. */
+    var checking by mutableStateOf(false)
+        private set
+
+    /** The check had all the time it needs and still didn't pass, so waiting longer won't help. */
+    private var wantsPerson = false
+
+    /** Lets the check finish before anyone searches, and tells for how long it can still be used. */
+    suspend fun checkAhead(): Long {
+        checking = true
+        try {
+            wantsPerson = false
+            wantsPerson = withTimeoutOrNull(90_000) { while (!checkState().optBoolean("passed")) delay(500) } == null
+        } finally {
+            checking = false
+        }
+        return askedHome + RENEW_AFTER - now()
+    }
+
+    /** Stops for a cancelled step. What had loaded by then is not enough to go on with. */
+    fun stop() {
+        web.stopLoading()
+        askedHome = 0
+    }
+
+    private fun loadHome() {
+        onlyReading = false
+        wantsPerson = false
+        // So that the old document isn't taken for the new one.
+        web.evaluateJavascript("window.niyamiLeaving = true", null)
+        unreachable = false
+        askedHome = now()
+        web.loadUrl(home)
+    }
+
+    private suspend fun homeIsReady() =
+        js(
+            "!window.niyamiLeaving && location.origin === 'https://maldivian.aero' && !!document.querySelector('#ibe-search') && !!window.jQuery"
+        ) == "true"
+
+    /** Waits for a home page that is on its way, instead of starting it again. */
+    private suspend fun openHome() {
+        val age = now() - askedHome
+        if (!atHome || unreachable || age > CHECK_LASTS || (age > 60_000 && !homeIsReady())) loadHome()
+        waitUntil(75) {
+            check(!unreachable) { "Can't reach Maldivian. Check your connection and try again." }
+            homeIsReady()
+        }
+    }
+
+    /** Those waiting for an answer of the page, which never comes once Android has closed it. */
+    private val waiting = mutableSetOf<CancellableContinuation<String>>()
+
     private suspend fun js(code: String): String = suspendCancellableCoroutine { c ->
+        waiting += c
+        c.invokeOnCancellation { waiting -= c }
         web.evaluateJavascript(code) { raw ->
-            c.resume(if (raw == null || raw == "null") "" else JSONArray("[$raw]").optString(0))
+            if (waiting.remove(c)) c.resume(if (raw == null || raw == "null") "" else JSONArray("[$raw]").optString(0))
+        }
+    }
+
+    /** Without this, Android would close the whole app with the page. */
+    internal fun replace(gone: WebView) {
+        if (gone !== web) return
+        val context = gone.context
+        (gone.parent as? android.view.ViewGroup)?.removeView(gone)
+        gone.destroy()
+        askedHome = 0
+        web = WebView(context).also(::prepare)
+        val left = waiting.toList()
+        waiting.clear()
+        left.forEach {
+            it.resumeWithException(IllegalStateException("Your phone ran low on memory and closed Maldivian's page. Try again."))
         }
     }
 
@@ -147,32 +298,24 @@ class Engine(
             ?.let(::JSONObject)
 
     private suspend fun waitUntil(seconds: Int, check: suspend () -> Boolean) {
-        withTimeout(seconds * 1000L) { while (!check()) delay(350) }
+        withTimeout(seconds * 1000L) { while (!check()) delay(200) }
     }
 
     suspend fun catalog(reset: Boolean): JSONObject {
         if (reset) {
             web.stopLoading()
-            web.clearCache(true)
+            // The files it kept are fine, and slow to get again.
             WebStorage.getInstance().deleteAllData()
             suspendCancellableCoroutine<Unit> { c ->
                 CookieManager.getInstance().removeAllCookies { c.resume(Unit) }
             }
+            loadHome()
         }
-        // Don't read the old document while a reset is still navigating.
-        js("window.niyamiLeaving = true")
-        unreachable = false
-        web.loadUrl(home)
+        openHome()
         var result: JSONObject? = null
-        waitUntil(40) {
-            check(!unreachable) { "Can't reach Maldivian. Check your connection and try again." }
-            if (
-                js(
-                    "!window.niyamiLeaving && location.origin === 'https://maldivian.aero' && !!document.querySelector('#ibe-search') && !!window.jQuery"
-                ) == "true"
-            )
-                result = read("catalog")
-            result?.obj("routes")?.length() ?: 0 > 0
+        waitUntil(20) {
+            result = read("catalog")
+            (result?.obj("routes")?.length() ?: 0) > 0
         }
         return result!!
     }
@@ -186,7 +329,7 @@ class Engine(
      * Fills in the form and waits for the check to pass by itself. The site only starts it once
      * the whole page has loaded, trackers included, so its time is counted from then.
      */
-    private suspend fun checkPasses(args: Map<String, String>): Boolean {
+    private suspend fun checkPasses(args: Map<String, String>, patience: Long): Boolean {
         js(
             "(function({${args.keys.joinToString()}}){${scripts["driveForm"]}})(${JSONObject(args)})"
         )
@@ -195,18 +338,43 @@ class Engine(
         while (true) {
             val now = android.os.SystemClock.elapsedRealtime()
             val state = checkState()
-            if (state.optBoolean("passed")) return true
+            if (state.optBoolean("passed")) {
+                took("check", start)
+                return true
+            }
             if (loaded == 0L && state.optBoolean("loaded")) loaded = now
-            if (now - start > 70_000 || (loaded > 0 && now - loaded > 12_000)) return false
-            delay(350)
+            if (now - start > 90_000 || (loaded > 0 && now - loaded > (if (state.optBoolean("box")) minOf(patience, 12_000) else patience))) return false
+            delay(200)
         }
     }
 
     private suspend fun submitSearch(): Boolean {
-        js("document.querySelector('#ibe-search').submit()")
-        return withTimeoutOrNull(60_000) {
-            waitUntil(90) {
+        val start = now()
+        askedHome = 0
+        onlyReading = true
+        submitted = start
+        js("window.niyamiSent = true; document.querySelector('#ibe-search').submit()")
+        var stuckSince = 0L
+        var refused = false
+        return withTimeoutOrNull(90_000) {
+            waitUntil(100) {
+                // The airline's site answered by itself instead of passing the search on.
+                val stuck =
+                    js("location.origin === 'https://maldivian.aero' && !window.niyamiSent && document.readyState === 'complete'") == "true"
+                if (!stuck) stuckSince = 0 else if (stuckSince == 0L) stuckSince = now()
+                if (stuck && now() - stuckSince > 20_000) {
+                    refused = true
+                    return@waitUntil true
+                }
                 val cfg = read("extract")
+                if (cfg?.str("pageId") == "GERR") {
+                    // Its error page. Asking again would only get the same answer.
+                    data = cfg.obj("pageData")
+                    data.searchError()?.let { error(it) }
+                    page = "FDCT"
+                    took("no flights", start)
+                    return@waitUntil true
+                }
                 if (
                     cfg != null &&
                         js("location.origin") == "https://book.maldivian.aero" &&
@@ -216,29 +384,31 @@ class Engine(
                 ) {
                     page = cfg.str("pageId")
                     data = cfg.obj("pageData")
+                    took("results", start)
                     true
                 } else false
             }
-            true
+            !refused
         } == true
     }
 
+    /** How long each part of a search took. Never what was searched. */
+    private fun took(part: String, since: Long) =
+        android.util.Log.i("NiyamiSearch", "$part ${now() - since} ms")
+
     /** [reveal] shows only the check itself, and only when it wants a tap. */
     suspend fun search(args: Map<String, String>, reveal: (Boolean) -> Unit) {
-        if (
-            js(
-                "location.origin === 'https://maldivian.aero' && !!document.querySelector('#ibe-search')"
-            ) != "true"
-        )
-            catalog(false)
-        var found = checkPasses(args) && submitSearch()
+        val start = now()
+        openHome()
+        took("home page", start)
+        var found = checkPasses(args, if (wantsPerson) 3_000 else 30_000) && submitSearch()
         if (!found) {
             // An old clearance cookie can make the check fail, so start again without it.
             catalog(true)
-            if (checkPasses(args)) found = submitSearch()
+            if (checkPasses(args, 30_000)) found = submitSearch()
             else {
                 check(js("(function(){${scripts.getValue("showCheck")}})()") == "true") {
-                    "Maldivian's security check didn't load. Check your connection and try again."
+                    "Maldivian's security check didn't finish. Wait a minute and try again."
                 }
                 try {
                     reveal(true)
@@ -300,29 +470,6 @@ class Engine(
         'Submit: ' + !!document.querySelector('#form-submit')
     ].join('\n'))()"""
         )
-
-    suspend fun probe(): String {
-        val ua = web.settings.userAgentString
-        val hosts = listOf(home, "https://book.maldivian.aero/")
-        return withContext(Dispatchers.IO) {
-            hosts.joinToString("\n") { target ->
-                val connection = connect(URL(target))
-                try {
-                    connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 10000
-                    connection.readTimeout = 10000
-                    connection.setRequestProperty("User-Agent", ua)
-                    connection.setRequestProperty(
-                        "Cookie",
-                        CookieManager.getInstance().getCookie(target).orEmpty(),
-                    )
-                    "${connection.url.host} · HTTP ${connection.responseCode}"
-                } finally {
-                    connection.disconnect()
-                }
-            }
-        }
-    }
 
     private suspend fun post(
         url: String,
@@ -445,8 +592,11 @@ class Engine(
                 .toHttpUrlOrNull()
         if (
             url != null && url.isHttps && url.host in setOf("book.maldivian.aero", "maldivian.aero")
-        )
+        ) {
+            letGoUntil = now() + 10_000
+            onlyReading = false
             web.loadUrl(url.toString())
+        }
     }
 
     private suspend fun webCheckout(
@@ -457,6 +607,7 @@ class Engine(
         val start = android.os.SystemClock.elapsedRealtime()
         bankLink = null
         waitingForBank = true
+        onlyReading = false
         var seen = ""
         try {
             val sent =
@@ -545,6 +696,7 @@ class Engine(
                 }
         // Let BML notify the merchant first. If its return stalls, use the
         // signed confirmation URL from this booking's payment bean.
+        onlyReading = false
         web.loadUrl(bank.returnUrl)
         suspend fun confirmed(): Boolean {
             return if (js("location.origin") != "https://book.maldivian.aero") false

@@ -20,11 +20,14 @@ class BookingFlowTest {
     private val posts = mutableListOf<String>()
     private val profileFile = "profiles-test-" + UUID.randomUUID()
     private var webMode = false
+    private var shown by mutableStateOf(true)
+    private var airportsFile = "airports-${UUID.randomUUID()}.json"
     private lateinit var navigation: WebViewClient
     private var expired = false
     private var delayConfirmation = false
     private var wantsTap = false
     private var refusesBooking = false
+    private var searchFails = ""
     private lateinit var booking: Booking
 
     // What a form sends can't be seen from here, so the page notes it.
@@ -39,6 +42,9 @@ class BookingFlowTest {
     // issuer, or payment request in this suite can leave the test transports.
     private val browser =
         object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail) =
+                navigation.onRenderProcessGone(view, detail)
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 navigation.shouldOverrideUrlLoading(view, request)
 
@@ -81,6 +87,8 @@ class BookingFlowTest {
                                         request.url.getQueryParameter("to") != "GAN"
                                 )
                                     "Invalid route"
+                                else if (searchFails.isNotEmpty())
+                                    """<script>window.pageDefinitionConfig={"pageId":"GERR","pageData":{"errorList":{"globalErrors":{"E":[$searchFails]}},"business":{}}};</script>"""
                                 else
                                     """
                     <script>
@@ -203,11 +211,11 @@ run {
                     scope,
                     PassengerStore(ui.activity, profileFile),
                     FlightTickets(ui.activity, "$profileFile-flights"),
-                ) {
-                    Bank(bank.client, askEvery = 100)
-                }
+                    { Bank(bank.client, askEvery = 100) },
+                    java.io.File(ui.activity.filesDir, airportsFile),
+                )
             }
-            App(booking)
+            App(booking, shown)
         }
     }
 
@@ -228,6 +236,7 @@ run {
 
     @org.junit.After
     fun cleanup() {
+        java.io.File(ui.activity.filesDir, airportsFile).delete()
         ui.activity.noBackupFilesDir.resolve(profileFile).delete()
         ui.activity.noBackupFilesDir.resolve("$profileFile-flights").delete()
     }
@@ -272,6 +281,72 @@ run {
         waitFor("Select Flight")
         ui.onNodeWithText("Economy").assertHasNoClickAction()
         assertTrue(posts.isEmpty())
+    }
+
+    @Test
+    fun theAirlinePageIsUnloadedOnOtherPagesAndASearchStillWorks() {
+        launch()
+        waitFor("Search Flights")
+        fun url() = ui.runOnUiThread<String?> { booking.engine.web.url }
+        fun waitForUrl(start: String) = ui.waitUntil(15000) { url().orEmpty().startsWith(start) }
+        waitForUrl("https://maldivian.aero")
+        ui.runOnUiThread { shown = false }
+        waitForUrl("about:blank")
+        ui.runOnUiThread { shown = true }
+        waitForUrl("https://maldivian.aero")
+        // Also when it was unloaded and is not back yet.
+        ui.runOnUiThread { booking.engine.stop(); booking.engine.web.loadUrl("about:blank") }
+        waitForUrl("about:blank")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        // Never during a booking.
+        ui.runOnUiThread { shown = false }
+        ui.waitForIdle()
+        assertTrue(url().orEmpty(), !url().orEmpty().startsWith("about:"))
+    }
+
+    @Test
+    fun theAirlinesErrorPageIsAnsweredAtOnce() {
+        searchFails = """{"code":"9200","message":"We are unable to find departing flights. (9200 [17601])"}"""
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performClick()
+        waitFor("No flights on that date. Try another day.")
+        ui.runOnUiThread { booking.back() }
+        searchFails = """{"code":"1","message":"The system is busy. (1 [2])"}"""
+        ui.onNodeWithText("Search Flights").performClick()
+        ui.waitUntil(15000) { booking.error.isNotBlank() }
+        ui.runOnUiThread {
+            assertEquals("Maldivian couldn't search: The system is busy. Try again in a moment.", booking.error)
+            assertEquals(Screen.Search, booking.screen)
+        }
+    }
+
+    @Test
+    fun theAppOutlivesTheAirlinePage() {
+        launch()
+        waitFor("Search Flights")
+        val first = booking.engine.web
+        ui.waitUntil(15000) { ui.runOnUiThread<String?> { first.url }.orEmpty().startsWith("https://maldivian.aero") }
+        // Makes Android close the page as it does when memory runs out.
+        ui.runOnUiThread { first.loadUrl("chrome://crash") }
+        ui.waitUntil(15000) { booking.engine.web !== first }
+        ui.onNodeWithText("Search Flights").assertExists()
+        assertEquals("", booking.error)
+    }
+
+    @Test
+    fun theAirportsOfTheLastTimeShowAtOnce() {
+        java.io.File(ui.activity.filesDir, airportsFile).writeText("""{"airports":{"MLE":["Male"],"HAQ":["Hanimaadhoo"]},"routes":{"MLE":"HAQ","HAQ":"MLE"}}""")
+        launch()
+        ui.runOnUiThread {
+            assertEquals("HAQ", booking.to)
+            assertEquals("", booking.busy)
+        }
+        // The airline's own list takes their place.
+        ui.waitUntil(15000) { "GAN" in booking.airports }
+        assertEquals("GAN", booking.to)
+        assertTrue("GAN" in java.io.File(ui.activity.filesDir, airportsFile).readText())
     }
 
     @Test

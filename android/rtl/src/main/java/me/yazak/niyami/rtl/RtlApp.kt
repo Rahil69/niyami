@@ -165,7 +165,9 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     var inView by remember { mutableStateOf<Bounds?>(null) }
     // With a route open, other buses would only be in the way.
     val showAll = onMap && model.mode == Mode.BUSES && lineId == null && sailingId == null
-    val allBuses = rememberAllBuses(rtl, lines.data, inView, showAll)
+    val sheet = rememberSheet()
+    val mapCovered = !wide && (!onMap || (screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL))
+    val allBuses = rememberAllBuses(rtl, lines.data, inView, showAll, mapCovered)
     val here = (found ?: model.lastPlace)?.takeIf { isServed(it, inMode) }
     val scene = when {
         ferry != null -> remember(ferry, tracking.data) {
@@ -209,7 +211,6 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
 
     // --- Page ------------------------------------------------------------------------
 
-    val sheet = rememberSheet()
     BackHandler {
         when {
             model.canGoBack -> model.back()
@@ -284,7 +285,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                 onView = { inView = it },
                 Modifier.fillMaxSize(),
                 visible = arrived,
-                hidden = !wide && (!onMap || (screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL)),
+                hidden = mapCovered,
             )
         }
         val followedVehicle = scene.vehicles.find { it.vehicle.id == followed }

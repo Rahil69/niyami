@@ -80,6 +80,7 @@ BML                                 GET  /<transactionId>           card payment
 |---|---|
 | `FPOW` | Flights and fares |
 | `FDCT` | Calendar of other dates, sent when the chosen date has no flights |
+| `GERR` | Error page. Code `9200` in `errorList.globalErrors` means that nothing flies on that date |
 | `ALPI` | Passenger names and contact |
 | `APIS` | Travel documents |
 | `DFSR` | Special requests |
