@@ -20,10 +20,18 @@ struct NativeEngineProbe {
     struct Result {
         let url: String
         let status: Int
-        let challenged: Bool
+        let kind: Kind
         let contentType: String
         let bytes: Int
         let snippet: String
+    }
+
+    /// What the body actually is, so "200 OK" can't be mistaken for success.
+    enum Kind: String {
+        case challenge   // Cloudflare / Incapsula interstitial or block
+        case engine      // the real booking SPA (pageDefinitionConfig / plnext)
+        case marketing   // the public maldivian.aero homepage
+        case other
     }
 
     let userAgent: String
@@ -32,7 +40,7 @@ struct NativeEngineProbe {
     /// GET `urlString` with the WebView's UA + cookies and classify the reply.
     func get(_ urlString: String) async -> Result {
         guard let url = URL(string: urlString), let host = url.host else {
-            return Result(url: urlString, status: -1, challenged: false,
+            return Result(url: urlString, status: -1, kind: .other,
                           contentType: "", bytes: 0, snippet: "bad url")
         }
 
@@ -61,30 +69,40 @@ struct NativeEngineProbe {
             let http = resp as? HTTPURLResponse
             let status = http?.statusCode ?? -1
             let ctype = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
-            let body = String(data: data.prefix(6000), encoding: .utf8) ?? ""
+            let body = String(data: data.prefix(8000), encoding: .utf8) ?? ""
             return Result(
                 url: urlString,
                 status: status,
-                challenged: Self.looksLikeChallenge(status: status, body: body),
+                kind: Self.classify(status: status, body: body),
                 contentType: ctype,
                 bytes: data.count,
                 snippet: String(body.replacingOccurrences(of: "\n", with: " ").prefix(200))
             )
         } catch {
-            return Result(url: urlString, status: -1, challenged: false,
+            return Result(url: urlString, status: -1, kind: .other,
                           contentType: "", bytes: 0, snippet: "error: \(error.localizedDescription)")
         }
     }
 
-    /// Cloudflare's interstitial / block signatures.
-    static func looksLikeChallenge(status: Int, body: String) -> Bool {
-        if status == 403 || status == 503 { return true }
+    /// Classify the reply. Order matters: a challenge can return 200.
+    static func classify(status: Int, body: String) -> Kind {
         let b = body.lowercased()
-        return b.contains("just a moment")
-            || b.contains("challenge-platform")
-            || b.contains("cf-chl")
-            || b.contains("/cdn-cgi/challenge")
+        let challenge =
+            status == 403 || status == 503
+            // Cloudflare
+            || b.contains("just a moment") || b.contains("challenge-platform")
+            || b.contains("cf-chl") || b.contains("/cdn-cgi/challenge")
             || b.contains("attention required")
+            // Imperva Incapsula
+            || b.contains("_incapsula_resource") || b.contains("incapsula incident")
+            || b.contains("request unsuccessful") || b.contains("reese84")
             || b.contains("enable javascript and cookies to continue")
+        if challenge { return .challenge }
+        if b.contains("pagedefinitionconfig") || b.contains("/plnext/")
+            || b.contains("maldivianaero") { return .engine }
+        if b.contains("og:") || b.contains("wp-content") || b.contains("maldivian airlines") {
+            return .marketing
+        }
+        return .other
     }
 }

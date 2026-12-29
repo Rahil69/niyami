@@ -279,7 +279,14 @@ final class BookingViewModel {
                      ""]
         for target in targets {
             let r = await probe.get(target)
-            lines.append("\(r.challenged ? "⛔️ CHALLENGED" : "✅ ok") \(r.status) \(r.url)")
+            let mark: String
+            switch r.kind {
+            case .challenge: mark = "⛔️ CHALLENGE"
+            case .engine:    mark = "✅ ENGINE"
+            case .marketing: mark = "➖ marketing"
+            case .other:     mark = "❔ other"
+            }
+            lines.append("\(mark) \(r.status) \(r.url)")
             lines.append("   \(r.contentType) \(r.bytes)B — \(r.snippet)")
         }
         let text = lines.joined(separator: "\n")
