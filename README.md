@@ -1,6 +1,7 @@
 # Niyami
 
-Native iOS and Android booking clients for Maldivian (maldivian.aero).
+Native iOS and Android booking clients for Maldivian (maldivian.aero). The
+Android app also has RTL's buses and ferries (rtl.mv).
 
 The airline has no public API — a booking crosses three sites and is gated by
 Cloudflare Turnstile and an engine browser-check. Niyami uses a hidden browser
@@ -23,18 +24,11 @@ ios/                       Native iOS app (SwiftUI)
     Support/               DriverWebView, shared chrome
     Features/              Search · Results · Passengers · Review · Confirmation
 android/                   Native Android app (Kotlin and Jetpack Compose)
-  src/main/assets/         Airline WebView scripts
-  src/main/java/me/yazak/niyami/
-    MainActivity.kt        App entry and shared UI
-    Flights.kt             Home, search and fare tickets
-    Booking.kt             Flow state and passenger submissions
-    Engine.kt              WebView and airline HTTP client
-    Passenger*.kt          Details, encrypted saved profiles and review
-    Bank.kt                BML checkout and 3-D Secure
-    CardPayment.kt         Card entry and bank challenges
-  src/test/                JVM tests for pricing, profiles and payment
-  src/androidTest/         Compose and WebView integration tests
-  src/sharedTest/          Simulated bank responses used by both suites
+  app/                     Flights, the start page and flights' card payment
+  design/                  Colours, type and parts shared by every screen
+  pay/                     Card payment through Bank of Maldives, used by both
+  rtl/                     RTL's buses and ferries: screens, data and domain
+  README.md                Android layout, flow and what has been tested
 docs/                      Reverse-engineered engine/payment flow (the spec)
 ```
 
@@ -50,7 +44,7 @@ See `docs/` for the field tables and page map.
 
 ### Android
 
-Open `android/` in Android Studio with JDK 17 or 21 and Android SDK 36.
+Open `android/` in Android Studio with JDK 17 or 21 and Android SDK 37.
 The app runs on Android 8.0 (API 26) and later. From PowerShell with
 `JAVA_HOME` and `ANDROID_HOME` configured, run
 
@@ -60,11 +54,12 @@ cd android
 .\gradlew.bat installDebug
 ```
 
-The APK is in `android/build/outputs/apk/debug/Niyami-debug.apk`.
+The APK is in `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 To run the UI tests on a dedicated Android emulator, run
 `./gradlew.bat connectedDebugAndroidTest` from `android/`. The tests use local
 HTML, simulated airline and bank responses, and a separate passenger file.
+RTL's tests read its live timetables, but orders and payments are faked.
 They exercise the booking and payment screens without creating an order.
 The delayed confirmation test waits for the actual checkout timeout.
 
