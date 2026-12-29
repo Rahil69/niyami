@@ -21,6 +21,10 @@ struct FareOption: Identifiable {
     var cityFrom: String = ""
     var cityTo: String = ""
     var airline: String = "Maldivian"
+    // Optional, populated when the engine's segment times are parsed.
+    var departTime: String = ""
+    var arriveTime: String = ""
+    var duration: String = ""
 
     var priceText: String {
         let formatter = NumberFormatter()

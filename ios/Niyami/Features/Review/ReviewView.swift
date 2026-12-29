@@ -129,14 +129,3 @@ struct ReviewView: View {
         .cardStyle()
     }
 }
-
-extension View {
-    /// A white rounded card with a hairline border.
-    func cardStyle() -> some View {
-        self
-            .background(Theme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous)
-                .strokeBorder(Theme.line, lineWidth: 1))
-    }
-}

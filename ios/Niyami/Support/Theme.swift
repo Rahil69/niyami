@@ -4,99 +4,105 @@
 //
 //  Created by Yazak on 29-12-26.
 //
-//  The single source of truth for Niyami's look — a warm, editorial travel
-//  aesthetic: cream paper, serif display type, a coral accent, and soft pastel
-//  surfaces. A real designer will replace these tokens later; keep all choices
-//  here so a new palette/typeface is a one-file swap. Token names are semantic
-//  (ink / surface / accent …) so every screen re-skins from this file.
+//  The single source of truth for Niyami's look. A clean, modern travel UI:
+//  cool light-grey canvas, white cards, a confident blue accent, and a sans type
+//  scale. A real designer swaps these tokens later; names stay semantic so every
+//  screen re-skins from this one file.
 //
 
 import SwiftUI
 
 enum Theme {
-    // MARK: - Color tokens (light-first; warm)
+    // MARK: - Color tokens
 
-    static let paper     = Color(hex: 0xF5F0E8)   // app background (warm cream)
-    static let paperDeep = Color(hex: 0xEFE7DC)   // gradient foot / insets
+    static let canvas    = Color(hex: 0xEEF0F5)   // app background (cool grey)
+    static let canvasDeep = Color(hex: 0xE7E9EF)  // gradient foot
     static let surface   = Color(hex: 0xFFFFFF)   // cards
-    static let surfaceHi = Color(hex: 0xF7F2EA)   // pressed / subtle fills
+    static let surfaceHi = Color(hex: 0xF3F4F8)   // pressed / subtle fills
 
-    static let line      = Color(hex: 0xE6DDD0)   // hairline borders
+    static let line      = Color(hex: 0xE3E6EC)   // hairline borders
 
-    static let ink       = Color(hex: 0x241F1B)   // primary text (warm near-black)
-    static let inkDim    = Color(hex: 0x6E665E)   // secondary text
-    static let inkFaint  = Color(hex: 0xA99F94)   // tertiary / placeholder
+    static let ink       = Color(hex: 0x16161F)   // primary text (near-black)
+    static let inkDim    = Color(hex: 0x868C98)   // secondary text
+    static let inkFaint  = Color(hex: 0xB4B9C4)   // tertiary / placeholder
 
-    static let coral     = Color(hex: 0xFF6F61)   // THE accent: CTAs, active, prices
-    static let lavender  = Color(hex: 0xE7E3F7)   // soft panel (service grid)
-    static let mint      = Color(hex: 0xBFE9DD)   // price chip
-    static let lilac     = Color(hex: 0xE2DCF5)   // duration chip
+    static let accent      = Color(hex: 0x4B57D6) // THE accent: CTAs, active, links
+    static let accentSoft1 = Color(hex: 0x8E95F2) // ticket gradient (top)
+    static let accentSoft2 = Color(hex: 0x6670EC) // ticket gradient (bottom)
+    static let accentWash  = Color(hex: 0xECEEFB) // very light accent fill
 
-    // Per-element service tints (muted, for the service glyphs).
-    static let air  = Color(hex: 0x4F7FB3)        // flights
-    static let wave = Color(hex: 0x3B9E8A)        // ferry / sea
-    static let road = Color(hex: 0xE0953A)        // taxi / road
+    // Per-brand service tints.
+    static let air  = Color(hex: 0xD81E05)        // Maldivian red
+    static let wave = Color(hex: 0x0B7285)        // RTL
+    static let road = Color(hex: 0x5B3DF5)        // Avas
 
-    // Back-compat aliases so the flight-flow screens keep compiling while they
-    // re-skin from the same tokens. (sea→paper, beacon→coral, chart→coral.)
-    static let sea = paper
-    static let seaDeep = paperDeep
-    static let beacon = coral
-    static let chart = coral
+    // Back-compat aliases so screens keep compiling as they re-skin.
+    static let paper = canvas
+    static let paperDeep = canvasDeep
+    static let sea = canvas
+    static let seaDeep = canvasDeep
+    static let coral = accent
+    static let beacon = accent
+    static let chart = accent
+    static let lavender = accentWash
+    static let mint = Color(hex: 0xDFF3EA)
+    static let lilac = accentWash
 
     // MARK: - Metrics
 
     enum Metric {
         static let gutter: CGFloat = 20
         static let cardRadius: CGFloat = 22
-        static let chipRadius: CGFloat = 10
+        static let chipRadius: CGFloat = 12
         static let hairline: CGFloat = 1
     }
 }
 
-// MARK: - Type scale
-//
-// A serif display face (the system "New York" serif) carries the editorial,
-// travel-brochure personality; body and labels stay in the system sans for
-// legibility. Two clearly distinct roles, one idea.
+// MARK: - Type scale (sans; strong weights carry the hierarchy)
 
 extension Font {
-    static let niyamiWordmark = Font.system(size: 24, weight: .bold, design: .serif)
-    static let niyamiDisplay  = Font.system(size: 32, weight: .bold, design: .serif)
+    static let niyamiWordmark = Font.system(size: 22, weight: .heavy)
+    static let niyamiDisplay  = Font.system(size: 30, weight: .bold)
     static let niyamiTitle    = Font.system(size: 20, weight: .semibold)
     static let niyamiBody     = Font.system(size: 16, weight: .regular)
     static let niyamiCaption  = Font.system(size: 13, weight: .medium)
     static let niyamiReadout  = Font.system(size: 13, weight: .semibold, design: .monospaced)
 
-    /// A serif heading at an arbitrary size (section titles, card titles).
-    static func niyamiSerif(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+    /// Heading at an arbitrary size (kept the name; it's sans now).
+    static func niyamiSerif(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        .system(size: size, weight: weight)
     }
 }
 
 // MARK: - Backgrounds
 
-/// The warm paper background. (Named `SeaBackground` historically; it's the app
-/// background now.)
+/// The app background — a quiet cool-grey gradient.
 struct SeaBackground: View {
     var body: some View {
-        LinearGradient(colors: [Theme.paper, Theme.paperDeep],
+        LinearGradient(colors: [Theme.canvas, Theme.canvasDeep],
                        startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea()
     }
 }
 
 extension View {
-    /// Standard app background for a scrolling container (hides the system
-    /// grouped background and lays the warm paper behind).
     func niyamiScreen() -> some View {
         scrollContentBackground(.hidden).background(SeaBackground())
+    }
+
+    /// A white rounded card with a hairline border.
+    func cardStyle(radius: CGFloat = Theme.Metric.cardRadius) -> some View {
+        self
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.line, lineWidth: 1))
     }
 }
 
 // MARK: - Components
 
-/// Primary coral button — the one loud action on a screen.
+/// Primary blue button — the one loud action on a screen.
 struct BeaconButtonStyle: ButtonStyle {
     var enabled: Bool = true
     func makeBody(configuration: Configuration) -> some View {
@@ -104,10 +110,10 @@ struct BeaconButtonStyle: ButtonStyle {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(enabled ? .white : Theme.inkFaint)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
+            .padding(.vertical, 17)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(enabled ? Theme.coral : Theme.surfaceHi)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(enabled ? Theme.accent : Theme.surfaceHi)
             )
             .opacity(configuration.isPressed ? 0.9 : 1)
     }

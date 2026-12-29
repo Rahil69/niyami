@@ -11,7 +11,7 @@ import SwiftUI
 struct ContentView: View {
     var body: some View {
         ServicesHomeView()
-            .tint(Theme.coral)
-            .preferredColorScheme(.light)   // warm, editorial, light-first
+            .tint(Theme.accent)
+            .preferredColorScheme(.light)
     }
 }
