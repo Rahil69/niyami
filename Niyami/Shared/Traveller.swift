@@ -1,6 +1,6 @@
 //
 //  Traveller.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 23-12-26.
 //

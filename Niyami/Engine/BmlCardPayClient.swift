@@ -1,6 +1,6 @@
 //
 //  BmlCardPayClient.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 24-12-26.
 //
@@ -24,7 +24,7 @@ protocol BmlThreeDSDelegate: AnyObject, Sendable {
 /// the requests the link's own Pomelo card form and the issuer's 3-D Secure page
 /// make in a browser. Ported from the user's thijooree `BmlMerchantCardPayClient`
 /// (see `~/Dev/Personal/thijooree`, `docs/bmlapi/16-card-payment.md`), adapted
-/// for Moldy: no bank login, user-typed OTP on a user-chosen channel.
+/// for Niyami: no bank login, user-typed OTP on a user-chosen channel.
 ///
 /// One instance per payment — it keeps the ACS session cookies. Never logs card
 /// data; the PAN/CVV/expiry are RSA-encrypted before they leave the device and

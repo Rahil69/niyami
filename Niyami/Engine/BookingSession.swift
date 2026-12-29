@@ -1,6 +1,6 @@
 //
 //  BookingSession.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 23-12-26.
 //
@@ -29,6 +29,12 @@ final class BookingSession {
     /// first engine page and sent with every post. Captured once and reused.
     private(set) var requestParameters: [String: String]?
 
+    /// Set once payment has been committed on this session. `BookTripPlan` can be
+    /// sent only once per booking — a second attempt makes the engine reply
+    /// "the system is already processing a request from you" — so a retry must
+    /// start a fresh search instead of re-submitting.
+    private(set) var paymentCommitted = false
+
     init(id: String = "default", driver: WebViewDriver) {
         self.id = id
         self.driver = driver
@@ -42,7 +48,10 @@ final class BookingSession {
         lastPageId = nil
         lastPage = nil
         requestParameters = nil
+        paymentCommitted = false
     }
+
+    func markPaymentCommitted() { paymentCommitted = true }
 
     // MARK: - Recording engine replies
 

@@ -1,12 +1,13 @@
 //
 //  BookingViewModel.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 23-12-26.
 //
 
 import Foundation
 import Observation
+import UIKit
 
 /// Drives the hidden WebView and exposes native data to the SwiftUI screens.
 /// The WebView is only revealed (via `webViewVisible`) for a Turnstile tap or
@@ -77,6 +78,7 @@ final class BookingViewModel {
     var webViewVisible: Bool { showVerification || showPayment }
 
     private var searchTask: Task<Void, Never>?
+    private var payTask: Task<Void, Never>?
     private var airportByCode: [String: Airport] = [:]
     private var routes: [String: [String]] = [:]
 
@@ -179,6 +181,44 @@ final class BookingViewModel {
         searchTask = nil
         showVerification = false
         phase = .ready
+    }
+
+    /// Run the payment flow as a cancellable task (so a stuck payment page can be
+    /// backed out of instead of leaving the spinner running).
+    func startPayment() {
+        payTask?.cancel()
+        payTask = Task { await payOnSite() }
+    }
+
+    /// Back out of a stuck/abandoned payment. Seats may already be held — the UI
+    /// warns the user to cancel the hold with the airline.
+    func cancelPayment() {
+        payTask?.cancel()
+        payTask = nil
+        showPayment = false
+        booking = false
+    }
+
+    /// Copy the current (revealed) WebView's URL/title/body to the clipboard so a
+    /// stuck payment page can be reported. A debugging aid during bring-up.
+    func copyWebViewDebug() async {
+        let info = try? await session.driver.evaluateJSON(#"""
+            return JSON.stringify({
+              url: location.href,
+              title: document.title,
+              forms: document.forms.length,
+              hasTerms: !!document.querySelector('#terms_agree'),
+              hasSubmit: !!document.querySelector('#form-submit'),
+              buttons: Array.from(document.querySelectorAll('button, input[type=submit], a.btn')).map(b => (b.innerText || b.value || '').trim()).filter(Boolean).slice(0, 10).join(' | '),
+              body: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 400)
+            });
+        """#)
+        var text = "payment page\nurl: \(info?["url"]?.string ?? "?")\ntitle: \(info?["title"]?.string ?? "?")"
+        text += "\nforms=\(info?["forms"]?.int ?? -1) terms=\(info?["hasTerms"]?.bool ?? false) submit=\(info?["hasSubmit"]?.bool ?? false)"
+        if let b = info?["buttons"]?.string, !b.isEmpty { text += "\nbuttons: \(b)" }
+        if let body = info?["body"]?.string, !body.isEmpty { text += "\nbody: \(body)" }
+        UIPasteboard.general.string = text
+        bookingError = text + "\n\n(copied to clipboard)"
     }
 
     func search() async {
@@ -492,6 +532,23 @@ final class BookingViewModel {
                 const visible = Array.from(
                   document.querySelectorAll('.error, .errorMessage, .error-message, [class*="error"], .alert, .validation-summary')
                 ).map(n => (n.innerText || '').trim()).filter(t => t && t.length < 200);
+                // Live form field names (the server re-renders this page as HTML on
+                // a validation reject, so we can read the exact names it expects).
+                const controls = Array.from(document.querySelectorAll('input[name], select[name], textarea[name]'));
+                const docRe = /DOC|IDENTITY|DATE|EXPIRY|BIRTH|NATION|GENDER|ISSU|NUMBER|Day|Month|Year|TDOC|PSPT|TITLE|TRAVELLER/i;
+                const docFields = Array.from(new Set(
+                  controls.map(c => c.name).filter(n => docRe.test(n))
+                ));
+                // Doc fields that currently have a value, so we can see what the
+                // page thinks is filled vs. empty (name=value, value truncated).
+                const docFilled = Array.from(controls)
+                  .filter(c => docRe.test(c.name) && (c.value || '').trim() !== '')
+                  .map(c => c.name + '=' + String(c.value).slice(0, 12));
+                const invalid = controls
+                  .filter(c => c.getAttribute('aria-invalid') === 'true'
+                    || /error|invalid/i.test(c.className)
+                    || (c.closest && c.closest('[class*="error"],[class*="invalid"]')))
+                  .map(c => c.name);
                 return JSON.stringify({
                   pageId: cfg.pageId || '?',
                   forms: document.forms.length,
@@ -501,7 +558,10 @@ final class BookingViewModel {
                   visibleErrors: Array.from(new Set(visible)).slice(0, 6).join(' | '),
                   url: location.href,
                   title: document.title,
-                  body: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 240)
+                  body: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+                  docFields: docFields.slice(0, 120).join(','),
+                  docFilled: docFilled.slice(0, 120).join(','),
+                  invalid: Array.from(new Set(invalid)).slice(0, 30).join(',')
                 });
             """#)
             booking = false
@@ -513,7 +573,12 @@ final class BookingViewModel {
             if let body = info?["body"]?.string, !body.isEmpty { message += "\nbody: \(body)" }
             if !engineErrors.isEmpty { message += "\nengine: \(engineErrors)" }
             if !visibleErrors.isEmpty { message += "\npage says: \(visibleErrors)" }
-            bookingError = message
+            if let invalid = info?["invalid"]?.string, !invalid.isEmpty { message += "\ninvalid: \(invalid)" }
+            if let docFields = info?["docFields"]?.string, !docFields.isEmpty { message += "\ndocFields: \(docFields)" }
+            if let docFilled = info?["docFilled"]?.string, !docFilled.isEmpty { message += "\ndocFilled: \(docFilled)" }
+            // The alert truncates; copy the full diagnostic so it can be pasted whole.
+            UIPasteboard.general.string = message
+            bookingError = message + "\n\n(Full details copied to clipboard — paste to share.)"
         }
     }
 
@@ -596,6 +661,13 @@ final class BookingViewModel {
     /// merchant doesn't take cards, falls back to the airline's web pages
     /// (Option A). Nothing charges until the user enters a card and taps Pay.
     func payOnSite() async {
+        // BookTripPlan can be sent only once per booking. If this session already
+        // committed a payment, a retry must start a fresh search — resubmitting
+        // makes the engine reply "already processing a request from you".
+        guard !session.paymentCommitted else {
+            bookingError = "This booking was already sent for payment. Check your Maldivian trip list for a held/confirmed booking, then start a new search to try again."
+            return
+        }
         booking = true
         bookingError = nil
         do {
@@ -614,71 +686,69 @@ final class BookingViewModel {
             return
         }
 
-        // Native card first: find the BML merchant transaction and load its page.
-        cardClient = BmlCardPayClient()
-        if let id = merchantTransactionId() {
-            switch await cardClient.fetchPayPage(transactionId: id) {
-            case .ready(let page) where page.supportsCard && !page.isPaid:
-                payPage = page
-                resetCardFields()
-                booking = false
-                path.append(.payment)      // native card screen — no browser
-                return
-            case .blocked:
-                break                       // Cloudflare — fall through to Option A
-            default:
-                break                       // link not ready / card not offered
-            }
-        }
-
-        // Option A fallback: the airline's own web pages.
-        await payOnSiteWebFallback()
+        await beginCardPayment()
     }
 
-    /// Option A: hand off to the airline's own review + payment web pages, shown
-    /// in the WebView. Used when the native card flow can't run.
-    private func payOnSiteWebFallback() async {
+    /// Drive the engine to the Bank of Maldives gateway, then pay natively.
+    ///
+    /// The BML transaction only comes into existence after BookTripPlan → the
+    /// EXTMPI terms page → a terms submit. EXTMPI is on maldivian.aero (Turnstile),
+    /// so it runs in the hidden WebView — we tick its terms and submit it silently,
+    /// never showing the browser. The instant the page redirects to the BML host we
+    /// capture the transaction id and hand off to the native client (the BML gateway
+    /// is Cloudflare-fronted and won't render under the WebView's UA anyway).
+    private func beginCardPayment() async {
         booking = true
         bookingError = nil
-        var step = "booktripplan"
+        let bmlHost = "transaction.merchants.bankofmaldives.com.mv"
+        let transactionURL: String
         do {
             // BookTripPlan → auto-submits to maldivian.aero/EXTMPI/payment.action.
-            // Reveal the WebView here: the EXTMPI terms page and the BML card page
-            // are Cloudflare-protected and bounce a hidden WebView, so they must
-            // load visibly. The user ticks terms + pays on the airline's own
-            // pages, then the engine lands on CONF.
-            let cf = confirmFields()
-            try await session.postActionNavigate("BookTripPlan.action", fields: cf, charset: true)
-
-            // Best-effort: tick the EXTMPI terms once (user already agreed
-            // in-app); if it doesn't take, they tap it on the visible page.
-            showPayment = true
-            step = "payment"
-            Task { [weak self] in await self?.autoAcceptTermsBestEffort() }
-
-            // Wait for the engine's confirmation page (pageId containing CONF).
-            let confirmation = try await session.awaitConfirmation(timeout: 900)
-            confirmationCode = confirmation.business?["PAYMENT"]?["recLoc"]?.coercedString ?? summary?.recLoc
+            // Mark it committed first: it can be sent only once per booking.
+            session.markPaymentCommitted()
+            try await session.postActionNavigate("BookTripPlan.action", fields: confirmFields(), charset: true)
+            transactionURL = try await reachBmlGateway(host: bmlHost)
             showPayment = false
-            booking = false
-            path.append(.confirmation)
         } catch {
             showPayment = false
             booking = false
-            let page = try? await session.driver.readPage()
-            bookingError = "Stuck at '\(step)'.\nurl=\(session.driver.currentURL)\npage=\(page?.pageId ?? "?") engine=\(firstEngineError(page?.errors))"
+            bookingError = "Couldn't reach the payment page. Your seats may be held — check with Maldivian (ref \(summary?.recLoc ?? "—"))."
+            return
+        }
+
+        guard let id = BmlCardPayClient.transactionId(from: transactionURL) else {
+            booking = false
+            bookingError = "Couldn't read the payment reference from Bank of Maldives."
+            return
+        }
+
+        // Hand the id to the native client (own URLSession + browser UA).
+        cardClient = BmlCardPayClient()
+        switch await cardClient.fetchPayPage(transactionId: id) {
+        case .ready(let page):
+            payPage = page
+            if page.isPaid {
+                booking = false
+                confirmationCode = page.transactionId
+                await finalizeAfterCardPayment()
+            } else if page.supportsCard {
+                resetCardFields()
+                booking = false
+                path.append(.payment)          // native card screen — no browser
+            } else {
+                booking = false
+                bookingError = "This booking doesn't accept in-app card payment. Seats are held — pay on Maldivian's website (ref \(summary?.recLoc ?? "—"))."
+            }
+        case .blocked:
+            booking = false
+            bookingError = "Bank of Maldives blocked the in-app connection (security check). Seats are held — pay on Maldivian's website (ref \(summary?.recLoc ?? "—"))."
+        case .error(let message):
+            booking = false
+            bookingError = "Couldn't open the payment: \(message)"
         }
     }
 
     // MARK: - Native card payment (Option B)
-
-    /// The BML merchant transaction id from the PURC page's external-payment map,
-    /// if present (a 24-hex id inside `merchantUrl`).
-    private func merchantTransactionId() -> String? {
-        let map = session.lastPage?.business?["PAYMENT"]?["externalPaymentBean"]?["externalPaymentURLMap"]
-        guard let merchant = map?["merchantUrl"]?.string, !merchant.isEmpty else { return nil }
-        return BmlCardPayClient.transactionId(from: merchant)
-    }
 
     private func resetCardFields() {
         cardNumber = ""; cardExpiry = ""; cardCVV = ""; cardName = ""; otpCode = ""
@@ -714,9 +784,10 @@ final class BookingViewModel {
         case .success:
             await finalizeAfterCardPayment()
         case .cloudflareBlocked:
-            // The native path hit a Cloudflare challenge — use the web portal.
-            path.removeAll { $0 == .payment }
-            await payOnSiteWebFallback()
+            // The native path hit a Cloudflare challenge. The web portal can't
+            // help either (the BML gateway won't render in the WebView), so tell
+            // the user to finish on Maldivian's site with their held booking.
+            bookingError = "Bank of Maldives blocked the connection (security check). Your seats are held — complete payment on Maldivian's website (ref \(summary?.recLoc ?? "—"))."
         case .failure(let message):
             bookingError = message
         case .cancelled:
@@ -758,16 +829,80 @@ final class BookingViewModel {
     /// While the payment page is visible, try to tick + submit the EXTMPI terms
     /// so the user doesn't have to. Harmless if the page differs — they can tap
     /// it themselves on the visible page.
-    private func autoAcceptTermsBestEffort() async {
-        for _ in 0..<20 {
-            if session.driver.currentURL.contains("EXTMPI") {
-                let done = try? await session.driver.evaluateJSON(#"""
-                    const t = document.querySelector('#terms_agree');
+    /// Reach the BML gateway without showing the browser. Submit the EXTMPI terms
+    /// headlessly in the hidden WebView and intercept the navigation to the BML
+    /// host — cancelling it so the un-loadable BML page never renders — to capture
+    /// the transaction URL. Only if we're still stuck on the Maldivian terms page
+    /// after a grace window do we reveal it as a last resort (user taps Pay).
+    private func reachBmlGateway(host: String) async throws -> String {
+        let submit = Task { [weak self] in await self?.submitExtmpiTermsHeadlessly() }
+        let reveal = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
+            guard let self else { return }
+            let url = self.session.driver.currentURL
+            if url.contains("EXTMPI") || url.contains("maldivian.aero") || url.contains("book.maldivian") {
+                self.showPayment = true     // headless submit didn't take — let the user tap Pay
+            }
+        }
+        defer { submit.cancel(); reveal.cancel() }
+
+        if let url = await session.driver.interceptNavigation(toHost: host, timeout: 300) {
+            return url
+        }
+        throw WebViewDriverError.urlTimeout(pattern: host, ms: 300_000)
+    }
+
+    /// Advance the hidden WebView from BookTripPlan all the way to the BML
+    /// redirect, without showing the browser. Two stages, both of which the page
+    /// is *supposed* to do itself but doesn't always in a WKWebView:
+    ///   1. The BookTripPlan reply is a form that auto-submits to
+    ///      `.../EXTMPI/payment.action`. If it stalls, submit it.
+    ///   2. The EXTMPI page shows terms + a countdown: tick `#terms_agree` and
+    ///      submit `#form-submit` once it's enabled, which redirects to BML.
+    /// A per-URL guard stops us resubmitting the same form in a loop.
+    private func submitExtmpiTermsHeadlessly() async {
+        var advancedFrom = ""
+        for _ in 0..<40 {
+            let r = try? await session.driver.evaluateJSON(#"""
+                const t = document.querySelector('#terms_agree');
+                const b = document.querySelector('#form-submit');
+                const f = (b && b.form) || (t && t.form) || document.forms[0];
+                if (!f) return JSON.stringify({ state: 'noform' });
+                if (t) {
+                    if (!t.checked) {
+                        t.checked = true;
+                        t.dispatchEvent(new Event('change', { bubbles: true }));
+                        t.dispatchEvent(new Event('click', { bubbles: true }));
+                    }
+                    const disabled = b ? (b.disabled || b.getAttribute('aria-disabled') === 'true') : false;
+                    return JSON.stringify({ state: disabled ? 'terms-wait' : 'terms-ready' });
+                }
+                // No terms checkbox → the BookTripPlan auto-submit redirect form.
+                return JSON.stringify({ state: 'redirect', action: String(f.action || '') });
+            """#)
+            switch r?["state"]?.string {
+            case "terms-ready":
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                _ = try? await session.driver.evaluateJSON(#"""
                     const b = document.querySelector('#form-submit');
-                    if (t && b) { t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); b.click(); return JSON.stringify({ done: true }); }
-                    return JSON.stringify({ done: false });
+                    const f = (b && b.form) || document.forms[0];
+                    if (b) { b.click(); } else if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+                    return JSON.stringify({ submitted: true });
                 """#)
-                if done?["done"]?.bool == true { return }
+                return   // the BML redirect that follows is caught by interceptNavigation
+            case "redirect":
+                // Submit the stalled auto-redirect form once per URL.
+                let here = session.driver.currentURL
+                if here != advancedFrom {
+                    advancedFrom = here
+                    _ = try? await session.driver.evaluateJSON(#"""
+                        const f = document.forms[0];
+                        if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+                        return JSON.stringify({ submitted: true });
+                    """#)
+                }
+            default:
+                break   // noform / terms-wait → keep polling
             }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
@@ -798,20 +933,6 @@ final class BookingViewModel {
             "KEEPALIVESESSION_URL": url("keepAliveSessionUrl"),
             "backToSearchUrl": url("backToSearchUrl"),
         ]
-    }
-
-    /// First global error (code + message) from an engine errorList.
-    private func firstEngineError(_ errors: JSONValue?) -> String {
-        let globals = errors?["globalErrors"]
-        for bucket in ["E", "F"] {
-            if let first = globals?[bucket]?.array?.first {
-                let code = first["code"]?.coercedString ?? "?"
-                let message = (first["message"]?.string ?? "").replacingOccurrences(
-                    of: "<[^>]+>", with: "", options: .regularExpression)
-                return "\(code): \(message.prefix(140))"
-            }
-        }
-        return "none"
     }
 
     // Drive the home search form through its real widgets (Select2 selects fire

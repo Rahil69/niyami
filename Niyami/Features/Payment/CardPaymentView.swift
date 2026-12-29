@@ -1,6 +1,6 @@
 //
 //  CardPaymentView.swift
-//  Moldy
+//  Niyami
 //
 //  Created by Yazak on 24-12-26.
 //
