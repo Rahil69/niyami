@@ -49,7 +49,7 @@ struct ServicesHomeView: View {
             Circle()
                 .fill(Theme.surface)
                 .frame(width: 42, height: 42)
-                .overlay(Image(systemName: "bell").font(.urbanist(16)).foregroundStyle(Theme.ink))
+                .overlay(Image(systemName: "bell").font(.app(16)).foregroundStyle(Theme.ink))
                 .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
         }
     }
@@ -86,14 +86,14 @@ private struct SearchPill: View {
         Button(action: open) {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass")
-                    .font(.urbanist(17, .medium))
+                    .font(.app(17, .medium))
                     .foregroundStyle(Theme.inkFaint)
                 Text("Search flights & islands")
                     .font(.niyamiBody)
                     .foregroundStyle(Theme.inkFaint)
                 Spacer()
                 Image(systemName: "slider.horizontal.3")
-                    .font(.urbanist(15, .semibold))
+                    .font(.app(15, .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Theme.coral))
@@ -169,7 +169,7 @@ private struct ServiceTile: View {
                     }
                 }
                 Text(service.name)
-                    .font(.urbanist(12, .medium))
+                    .font(.app(12, .medium))
                     .foregroundStyle(live ? Theme.ink : Theme.inkDim)
             }
             .frame(maxWidth: .infinity)
@@ -186,10 +186,10 @@ private struct MoreTile: View {
             Circle()
                 .fill(Theme.surface)
                 .frame(width: 54, height: 54)
-                .overlay(Image(systemName: "ellipsis").font(.urbanist(20, .bold))
+                .overlay(Image(systemName: "ellipsis").font(.app(20, .bold))
                     .foregroundStyle(Theme.inkDim))
             Text("More")
-                .font(.urbanist(12, .medium))
+                .font(.app(12, .medium))
                 .foregroundStyle(Theme.inkDim)
         }
         .frame(maxWidth: .infinity)
@@ -209,7 +209,7 @@ private struct DestinationCard: View {
                 ZStack(alignment: .topLeading) {
                     LinearGradient(colors: island.palette, startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: "sun.max.fill")
-                        .font(.urbanist(22))
+                        .font(.app(22))
                         .foregroundStyle(.white.opacity(0.65))
                         .padding(14)
                     VStack { Spacer()
@@ -229,8 +229,8 @@ private struct DestinationCard: View {
                         .font(.niyamiCaption)
                         .foregroundStyle(Theme.inkDim)
                     HStack(spacing: 5) {
-                        Image(systemName: "star.fill").font(.urbanist(11)).foregroundStyle(Theme.coral)
-                        Text(island.rating).font(.urbanist(13, .semibold)).foregroundStyle(Theme.ink)
+                        Image(systemName: "star.fill").font(.app(11)).foregroundStyle(Theme.coral)
+                        Text(island.rating).font(.app(13, .semibold)).foregroundStyle(Theme.ink)
                         Text("· \(island.flight)").font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
                     }
                     .padding(.top, 2)
@@ -270,7 +270,7 @@ private struct TabBar: View {
 
     private func tab(_ symbol: String, active: Bool) -> some View {
         Image(systemName: symbol)
-            .font(.urbanist(18, .medium))
+            .font(.app(18, .medium))
             .foregroundStyle(active ? .white : Theme.inkDim)
             .frame(width: 52, height: 52)
             .background(Circle().fill(active ? Theme.coral : .clear))

@@ -18,7 +18,7 @@ struct ConfirmationView: View {
                 ZStack {
                     Circle().fill(Theme.coral.opacity(0.12)).frame(width: 108, height: 108)
                     Image(systemName: "checkmark")
-                        .font(.urbanist(44, .bold))
+                        .font(.app(44, .bold))
                         .foregroundStyle(Theme.coral)
                 }
                 Text("You're booked")

@@ -958,7 +958,19 @@ final class BookingViewModel {
             }
         }
         if confirmationCode == nil { confirmationCode = payPage?.transactionId ?? summary?.recLoc }
+        saveTicket()
         path.append(.confirmation)
+    }
+
+    /// Save the booked flight to the wallet so it shows on the home.
+    private func saveTicket() {
+        guard let fare = selectedFare else { return }
+        TicketStore.shared.add(Ticket(
+            origin: fare.origin, destination: fare.destination,
+            cityFrom: fare.cityFrom, cityTo: fare.cityTo, airline: fare.airline,
+            reference: confirmationCode ?? summary?.recLoc ?? "—",
+            date: departDate, priceText: fare.priceText
+        ))
     }
 
     /// Resolve the channel picker from the UI.
