@@ -11,6 +11,7 @@ import SwiftUI
 struct ContentView: View {
     var body: some View {
         ServicesHomeView()
+            .tint(Theme.chart)             // cyan for interactive elements
             .preferredColorScheme(.dark)   // Chart & Beacon is a dark system
     }
 }

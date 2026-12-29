@@ -14,20 +14,23 @@ struct ConfirmationView: View {
         VStack(spacing: 16) {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 64))
-                .foregroundStyle(.green)
-            Text("Booking confirmed").font(.title2.bold())
+                .foregroundStyle(Theme.wave)
+            Text("Booking confirmed").font(.title2.bold()).foregroundStyle(Theme.ink)
             if let code = vm.confirmationCode, !code.isEmpty {
-                Text("Reference \(code)").font(.headline.monospaced())
+                Text("Reference \(code)").font(.headline.monospaced()).foregroundStyle(Theme.chart)
             }
             Text("Your e-ticket is sent to \(vm.contact.email).")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.inkDim)
                 .multilineTextAlignment(.center)
             Button("Done") { vm.path.removeAll() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(BeaconButtonStyle())
                 .padding(.top)
+                .padding(.horizontal, 40)
         }
         .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SeaBackground())
         .navigationTitle("Confirmed")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
