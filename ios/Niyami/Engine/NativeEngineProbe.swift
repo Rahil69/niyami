@@ -64,15 +64,18 @@ struct NativeEngineProbe {
     /// POST urlencoded form fields and return the full, untruncated body — for
     /// callers that parse the engine JSON (e.g. the native fare check), not just
     /// classify it.
-    func postRaw(_ urlString: String, fields: [String: String]) async -> Raw {
+    /// `asXHR` sends `X-Requested-With: XMLHttpRequest` — correct for the engine's
+    /// AjaxCall, but NOT for a normal form-submit action (which would make the
+    /// engine answer as if to an XHR and break the HTML page parse).
+    func postRaw(_ urlString: String, fields: [String: String], asXHR: Bool = false) async -> Raw {
         let body = fields
             .map { "\(Self.formEncode($0.key))=\(Self.formEncode($0.value))" }
             .joined(separator: "&")
-        return await perform(urlString, method: "POST", body: body)
+        return await perform(urlString, method: "POST", body: body, asXHR: asXHR)
     }
 
     private func send(_ urlString: String, method: String, body: String?) async -> Result {
-        let raw = await perform(urlString, method: method, body: body)
+        let raw = await perform(urlString, method: method, body: body, asXHR: body != nil)
         if let error = raw.error {
             return Result(url: urlString, status: raw.status, kind: .other,
                           contentType: "", bytes: 0, snippet: error)
@@ -87,7 +90,7 @@ struct NativeEngineProbe {
         )
     }
 
-    private func perform(_ urlString: String, method: String, body: String?) async -> Raw {
+    private func perform(_ urlString: String, method: String, body: String?, asXHR: Bool) async -> Raw {
         guard let url = URL(string: urlString), let host = url.host else {
             return Raw(status: -1, contentType: "", body: "", bytes: 0, error: "bad url")
         }
@@ -108,8 +111,9 @@ struct NativeEngineProbe {
         if let body {
             req.httpBody = body.data(using: .utf8)
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            // The engine's AjaxCall is an XHR; mark it as one.
-            req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+            // Only mark it as an XHR for the AjaxCall; a form action is a normal
+            // navigation POST and must not carry this header.
+            if asXHR { req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With") }
         }
 
         let header = cookies
