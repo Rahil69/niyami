@@ -82,6 +82,15 @@ final class BookingViewModel {
     private var airportByCode: [String: Airport] = [:]
     private var routes: [String: [String]] = [:]
 
+    /// The engine URL that releases the in-progress payment hold, captured from
+    /// the PURC page before `BookTripPlan` commits it. Used to cancel an
+    /// abandoned payment so it doesn't block the next attempt with "a payment
+    /// transaction is already in progress". Nil once released or paid.
+    private var pendingCancellationURL: URL?
+
+    /// Errors specific to the payment hand-off that need a tailored message.
+    private enum PaymentFlowError: Error { case alreadyInProgress }
+
     private static let dateFormat: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -190,13 +199,33 @@ final class BookingViewModel {
         payTask = Task { await payOnSite() }
     }
 
-    /// Back out of a stuck/abandoned payment. Seats may already be held — the UI
-    /// warns the user to cancel the hold with the airline.
+    /// Back out of a stuck/abandoned payment. If a hold was committed this
+    /// session, release it with the engine so it doesn't block the next attempt
+    /// ("a payment transaction is already in progress"). A hold orphaned by an
+    /// app restart can't be reached here — it must expire or be cancelled in
+    /// Manage Booking on maldivian.aero.
     func cancelPayment() {
         payTask?.cancel()
         payTask = nil
         showPayment = false
         booking = false
+        Task { await releasePaymentHold() }
+    }
+
+    /// Navigate the engine's cancellation URL to free the held seats/payment.
+    /// Best-effort: only works while this session is still alive.
+    private func releasePaymentHold() async {
+        guard let url = pendingCancellationURL else { return }
+        pendingCancellationURL = nil
+        try? await session.driver.load(url)
+    }
+
+    /// The engine URL that cancels the in-progress payment, read from the PURC
+    /// page's payment bean (same map `confirmFields()` posts as `CANCELLATION_URL`).
+    private func paymentCancellationURL() -> URL? {
+        let map = session.lastPage?.business?["PAYMENT"]?["externalPaymentBean"]?["externalPaymentURLMap"]
+        guard let s = map?["cancellationUrl"]?.string, let u = URL(string: s) else { return nil }
+        return u
     }
 
     /// Copy the current (revealed) WebView's URL/title/body to the clipboard so a
@@ -648,18 +677,18 @@ final class BookingViewModel {
 
     // MARK: - Booking: official payment hand-off
 
-    /// Hand off to the airline's own review + payment pages for the official
-    /// payment (it settles directly to the airline's BML merchant account).
-    ///
-    /// The hidden WebView is already on the engine's review page after the
-    /// passenger steps, so we just reveal it and let the user complete the
-    /// site's own confirm → card → pay flow, then detect the confirmation page
-    /// (a pageId containing CONF). Our code never posts BookTripPlan itself —
-    /// that broke the external-payment setup (engine error 4685-1004).
-    /// Entry from Review. Holds the seats (→ PURC), then tries the native card
-    /// flow (Option B); if the BML link isn't ready, Cloudflare blocks it, or the
-    /// merchant doesn't take cards, falls back to the airline's web pages
+    /// Entry from Review. Holds the seats (skip special requests → PURC), then
+    /// drives the engine to the Bank of Maldives gateway and pays natively
+    /// (Option B). If the BML link isn't ready, Cloudflare blocks it, or the
+    /// merchant doesn't take cards, it falls back to the airline's web pages
     /// (Option A). Nothing charges until the user enters a card and taps Pay.
+    ///
+    /// NOTE: an earlier revision avoided posting `BookTripPlan` ourselves and
+    /// instead revealed the review page for the user to continue — doing it
+    /// programmatically had broken the external-payment setup (engine error
+    /// 4685-1004). The current code posts `BookTripPlan` itself again; if it
+    /// sticks on PURC on a clean (no pending-hold) run, that regression is the
+    /// first suspect and driving PURC's own CONTINUE is the likely fix.
     func payOnSite() async {
         // BookTripPlan can be sent only once per booking. If this session already
         // committed a payment, a retry must start a fresh search — resubmitting
@@ -703,12 +732,20 @@ final class BookingViewModel {
         let bmlHost = "transaction.merchants.bankofmaldives.com.mv"
         let transactionURL: String
         do {
+            // Capture the cancellation URL from the PURC page before BookTripPlan
+            // commits the hold, so an abandoned payment can be released.
+            pendingCancellationURL = paymentCancellationURL()
             // BookTripPlan → auto-submits to maldivian.aero/EXTMPI/payment.action.
             // Mark it committed first: it can be sent only once per booking.
             session.markPaymentCommitted()
             try await session.postActionNavigate("BookTripPlan.action", fields: confirmFields(), charset: true)
             transactionURL = try await reachBmlGateway(host: bmlHost)
             showPayment = false
+        } catch PaymentFlowError.alreadyInProgress {
+            showPayment = false
+            booking = false
+            bookingError = "A previous payment for this booking is still pending with Bank of Maldives. Wait a few minutes for it to expire, or cancel it in Manage Booking on maldivian.aero, then start a new search (ref \(summary?.recLoc ?? "—"))."
+            return
         } catch {
             showPayment = false
             booking = false
@@ -800,6 +837,7 @@ final class BookingViewModel {
     /// native confirmation. The payment already succeeded, so we surface the
     /// booking reference even if the engine's CONF page is slow to appear.
     private func finalizeAfterCardPayment() async {
+        pendingCancellationURL = nil   // paid — don't cancel the booking
         let map = session.lastPage?.business?["PAYMENT"]?["externalPaymentBean"]?["externalPaymentURLMap"]
         if let confirmURL = map?["confirmationUrl"]?.string, let url = URL(string: confirmURL) {
             try? await session.driver.load(url)
@@ -836,20 +874,56 @@ final class BookingViewModel {
     /// after a grace window do we reveal it as a last resort (user taps Pay).
     private func reachBmlGateway(host: String) async throws -> String {
         let submit = Task { [weak self] in await self?.submitExtmpiTermsHeadlessly() }
-        let reveal = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
-            guard let self else { return }
-            let url = self.session.driver.currentURL
-            if url.contains("EXTMPI") || url.contains("maldivian.aero") || url.contains("book.maldivian") {
-                self.showPayment = true     // headless submit didn't take — let the user tap Pay
+        defer { submit.cancel() }
+
+        // Interleave short intercept windows with checks so we can react to the
+        // terms submit coming back as an error (a stale hold → "a payment
+        // transaction is already in progress") instead of blocking for 300s, and
+        // only reveal the page as a last resort if we're still stuck.
+        let start = Date()
+        let deadline = start.addingTimeInterval(300)
+        var revealed = false
+        while Date() < deadline {
+            if let url = await session.driver.interceptNavigation(toHost: host, timeout: 8) {
+                return url
+            }
+            // A navigation to BML may have committed in the gap between windows.
+            if session.driver.currentURL.contains(host) { return session.driver.currentURL }
+
+            // Did the terms submit bounce back with the in-progress error?
+            if await webViewShowsPaymentInProgress() { throw PaymentFlowError.alreadyInProgress }
+
+            if !revealed, Date().timeIntervalSince(start) > 30 {
+                let url = session.driver.currentURL
+                if url.contains("PURC") || url.contains("AddDynamicCatalogSelectionToTripPlan") {
+                    // BookTripPlan didn't advance us off the review page. The
+                    // usual cause is a still-pending payment from an earlier
+                    // attempt. Don't reveal PURC — its CONTINUE would re-send
+                    // BookTripPlan and double up. Surface it instead.
+                    throw PaymentFlowError.alreadyInProgress
+                } else if url.contains("EXTMPI") || url.contains("BookTripPlan")
+                            || url.contains("maldivian.aero") || url.contains("book.maldivian") {
+                    // Stuck on the terms / auto-redirect hand-off page the hidden
+                    // WebView won't advance (its auto-submit/countdown JS is
+                    // throttled offscreen). Reveal it once: now visible, its JS
+                    // runs and the user can tap through.
+                    showPayment = true
+                    revealed = true
+                }
             }
         }
-        defer { submit.cancel(); reveal.cancel() }
-
-        if let url = await session.driver.interceptNavigation(toHost: host, timeout: 300) {
-            return url
-        }
         throw WebViewDriverError.urlTimeout(pattern: host, ms: 300_000)
+    }
+
+    /// True when the current page shows the engine's "payment already in
+    /// progress" / "already processing a request" error (a stale hold blocking
+    /// this booking).
+    private func webViewShowsPaymentInProgress() async -> Bool {
+        let info = try? await session.driver.evaluateJSON(#"""
+            return JSON.stringify({ body: ((document.body && document.body.innerText) || '').toLowerCase() });
+        """#)
+        guard let body = info?["body"]?.string else { return false }
+        return body.contains("already in progress") || body.contains("already processing")
     }
 
     /// Advance the hidden WebView from BookTripPlan all the way to the BML
@@ -874,11 +948,26 @@ final class BookingViewModel {
                         t.dispatchEvent(new Event('change', { bubbles: true }));
                         t.dispatchEvent(new Event('click', { bubbles: true }));
                     }
-                    const disabled = b ? (b.disabled || b.getAttribute('aria-disabled') === 'true') : false;
-                    return JSON.stringify({ state: disabled ? 'terms-wait' : 'terms-ready' });
+                    // The submit is gated by a client-side countdown. A hidden,
+                    // offscreen WKWebView throttles/pauses its timers, so the
+                    // countdown may never tick down and the button stays disabled
+                    // forever. Force it enabled instead of waiting for it.
+                    if (b) {
+                        b.disabled = false;
+                        b.removeAttribute('disabled');
+                        b.removeAttribute('aria-disabled');
+                    }
+                    return JSON.stringify({ state: 'terms-ready' });
                 }
-                // No terms checkbox → the BookTripPlan auto-submit redirect form.
-                return JSON.stringify({ state: 'redirect', action: String(f.action || '') });
+                // No terms checkbox. Only auto-submit the EXTMPI → payment.action
+                // redirect form; never submit the PURC review page's own forms
+                // (it has 2 forms and no terms too, and its CONTINUE re-sends
+                // BookTripPlan → "a payment transaction is already in progress").
+                const action = String(f.action || '');
+                if (/EXTMPI|payment\.action/i.test(action)) {
+                    return JSON.stringify({ state: 'redirect', action });
+                }
+                return JSON.stringify({ state: 'other', action });
             """#)
             switch r?["state"]?.string {
             case "terms-ready":
@@ -886,7 +975,16 @@ final class BookingViewModel {
                 _ = try? await session.driver.evaluateJSON(#"""
                     const b = document.querySelector('#form-submit');
                     const f = (b && b.form) || document.forms[0];
-                    if (b) { b.click(); } else if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+                    // Submit the form itself rather than clicking the button: the
+                    // button's onclick may still be guarded by the countdown, but
+                    // the form's hidden fields (ENC, CHECKSUM) are already present,
+                    // so posting it directly reaches BML without the browser.
+                    if (f) {
+                        try { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+                        catch (e) { f.submit(); }
+                    } else if (b) {
+                        b.click();
+                    }
                     return JSON.stringify({ submitted: true });
                 """#)
                 return   // the BML redirect that follows is caught by interceptNavigation
@@ -897,7 +995,14 @@ final class BookingViewModel {
                     advancedFrom = here
                     _ = try? await session.driver.evaluateJSON(#"""
                         const f = document.forms[0];
-                        if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+                        // requestSubmit() throws when the form has no submit button
+                        // (the BookTripPlan → EXTMPI redirect form has none), so
+                        // fall back to submit(), which posts the signed hidden
+                        // fields directly.
+                        if (f) {
+                            try { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+                            catch (e) { f.submit(); }
+                        }
                         return JSON.stringify({ submitted: true });
                     """#)
                 }
