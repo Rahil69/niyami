@@ -29,6 +29,13 @@ struct SearchView: View {
                         } label: {
                             Label("Reset browser (clear cookies)", systemImage: "arrow.clockwise")
                         }
+                        if BookingViewModel.nativeExperimentEnabled {
+                            Button {
+                                Task { await vm.runNativeProbe() }
+                            } label: {
+                                Label("Run native probe (experiment)", systemImage: "flask")
+                            }
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }

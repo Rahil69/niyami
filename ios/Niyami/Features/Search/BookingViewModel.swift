@@ -250,6 +250,43 @@ final class BookingViewModel {
         bookingError = text + "\n\n(copied to clipboard)"
     }
 
+    // MARK: - Native-URLSession experiment (option 2)
+
+    /// Toggles the experimental native-engine probe (and its menu entry).
+    static let nativeExperimentEnabled = true
+
+    /// Replay the WebView's Cloudflare clearance from `URLSession` against a few
+    /// engine URLs and report whether Cloudflare lets it through or re-challenges.
+    /// Read-only — never posts a booking step. Result is shown + copied so it can
+    /// be reported. This answers whether option 2 (fully native engine) is viable.
+    func runNativeProbe() async {
+        guard let ua = await session.driver.userAgent() else {
+            bookingError = "Native probe: couldn't read the WebView User-Agent."
+            return
+        }
+        let cookies = await session.driver.engineCookies()
+        let probe = NativeEngineProbe(userAgent: ua, cookies: cookies)
+
+        // The page the WebView is already on (so the host has issued clearance)
+        // and the Cloudflare-gated engine host root. Both read-only GETs.
+        var targets = ["https://book.maldivian.aero/"]
+        let current = session.driver.currentURL
+        if current.hasPrefix("http") { targets.insert(current, at: 0) }
+
+        var lines = ["native probe",
+                     "UA: \(ua.prefix(60))…",
+                     "cookies: \(cookies.map(\.name).joined(separator: ", "))",
+                     ""]
+        for target in targets {
+            let r = await probe.get(target)
+            lines.append("\(r.challenged ? "⛔️ CHALLENGED" : "✅ ok") \(r.status) \(r.url)")
+            lines.append("   \(r.contentType) \(r.bytes)B — \(r.snippet)")
+        }
+        let text = lines.joined(separator: "\n")
+        UIPasteboard.general.string = text
+        bookingError = text + "\n\n(copied to clipboard)"
+    }
+
     func search() async {
         guard !originCode.isEmpty, !destinationCode.isEmpty else { return }
         phase = .searching
