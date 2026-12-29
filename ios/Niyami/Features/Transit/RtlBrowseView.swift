@@ -8,10 +8,7 @@
 import SwiftUI
 import CoreLocation
 
-enum RtlBrowseKind {
-    case bus, ferry
-    var title: String { self == .bus ? "Buses" : "Ferries" }
-}
+enum RtlMode: String, CaseIterable { case bus, ferry }
 
 /// Where the RTL stack can push.
 enum TransitDestination: Hashable {
@@ -23,19 +20,22 @@ enum TransitDestination: Hashable {
 /// Greater Malé — the fallback centre when there's no location yet.
 let maleCenter = CLLocationCoordinate2D(latitude: 4.2105, longitude: 73.5215)
 
-/// RTL bus / ferry home. Styled like the Maldivian search page — the service bar,
-/// then cards on the canvas — with the live map revealed by scrolling down.
-struct RtlBrowseView: View {
-    let kind: RtlBrowseKind
+/// RTL hub. Styled like the Maldivian search page — the niyami header, the
+/// service bar, then a Bus / Ferry switch, then cards on the canvas with the
+/// live map revealed on scroll.
+struct RtlHubView: View {
     @Binding var service: ServiceTab
+    @State private var mode: RtlMode = .bus
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                NiyamiHeader()
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
-                    .padding(.vertical, 8)
-                if kind == .bus { BusLanding() } else { FerryLanding() }
+                RtlModePicker(mode: $mode)
+                    .padding(.horizontal, Theme.Metric.gutter)
+                if mode == .bus { BusLanding() } else { FerryLanding() }
             }
             .background(SeaBackground())
             .navigationDestination(for: TransitDestination.self) { dest in
@@ -46,6 +46,36 @@ struct RtlBrowseView: View {
                 }
             }
         }
+    }
+}
+
+/// Bus ↔ Ferry switch for the RTL hub.
+struct RtlModePicker: View {
+    @Binding var mode: RtlMode
+
+    var body: some View {
+        HStack(spacing: 6) {
+            segment("Bus", "bus.fill", .bus)
+            segment("Ferry", "ferry.fill", .ferry)
+        }
+        .padding(5)
+        .background(Capsule().fill(Theme.surfaceHi))
+    }
+
+    private func segment(_ title: String, _ icon: String, _ value: RtlMode) -> some View {
+        let active = mode == value
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) { mode = value }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.app(14, .semibold))
+                Text(title).font(.app(15, .semibold))
+            }
+            .foregroundStyle(active ? .white : Theme.inkDim)
+            .frame(maxWidth: .infinity).padding(.vertical, 11)
+            .background(Capsule().fill(active ? Theme.accent : .clear))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -219,19 +249,97 @@ private struct BusLanding: View {
     }
 }
 
-// MARK: - Ferry landing (data port in progress)
+// MARK: - Ferry landing
 
 private struct FerryLanding: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "ferry.fill").font(.app(30)).foregroundStyle(Theme.inkFaint)
-            Text("Ferries are coming").font(.app(20, .bold)).foregroundStyle(Theme.ink)
-            Text("RTL harbour and atoll ferries — live routes near you and the map — are being brought over next.")
-                .font(.niyamiBody).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center).frame(maxWidth: 300)
-            Spacer(); Spacer()
+    @State private var store = RtlStore.shared
+    @State private var location = LocationProvider.shared
+    @State private var query = ""
+
+    private var userCoord: CLLocationCoordinate2D? { location.coordinate }
+
+    private var routes: [TransitLine] {
+        let q = query.trimmed.lowercased()
+        if q.isEmpty { return store.ferryRoutesNear(userCoord) }
+        return store.ferries.filter {
+            $0.number.lowercased().contains(q) || $0.name.lowercased().contains(q)
         }
-        .frame(maxWidth: .infinity).padding(Theme.Metric.gutter)
+    }
+
+    private var stopPins: [StopPin] {
+        routes.flatMap { line in
+            line.stops.map { StopPin(id: "\(line.id)-\($0.id)", coordinate: $0.point.coordinate,
+                                     color: UIColor(rtlHex: line.color)) }
+        }
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Ferries").font(.niyamiDisplay).foregroundStyle(Theme.ink)
+                    Text(userCoord == nil ? "RTL harbour ferries." : "Harbour ferries near you.")
+                        .font(.niyamiBody).foregroundStyle(Theme.inkDim)
+                }
+                searchField
+                content
+            }
+            .padding(.horizontal, Theme.Metric.gutter).padding(.top, 4).padding(.bottom, 28)
+        }
+        .task { location.start(); await store.loadFerriesIfNeeded() }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.inkDim)
+            TextField("Search ferry routes", text: $query)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+        }
+        .font(.niyamiBody)
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line, lineWidth: 1))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch store.ferryPhase {
+        case .loading, .idle:
+            VStack(spacing: 10) {
+                ProgressView().tint(Theme.accent)
+                Text("Loading RTL ferries…").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 50)
+        case .failed(let message):
+            VStack(spacing: 12) {
+                Image(systemName: "wifi.exclamationmark").font(.app(24)).foregroundStyle(Theme.inkDim)
+                Text(message).font(.niyamiBody).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center)
+                Button("Try again") { Task { await store.loadFerries() } }
+                    .font(.app(15, .semibold)).foregroundStyle(Theme.accent)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 40)
+        case .loaded:
+            Text(query.isEmpty ? "Routes near you" : "Results")
+                .font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
+            if routes.isEmpty {
+                Text("No ferry routes found.").font(.niyamiBody).foregroundStyle(Theme.inkDim)
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+            } else {
+                LazyVStack(spacing: 10) {
+                    ForEach(routes) { line in
+                        NavigationLink(value: TransitDestination.line(line.id)) { RouteRow(line: line) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Live map").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
+                TransitMapView(center: userCoord ?? maleCenter, zoom: userCoord == nil ? 12 : 14, stops: stopPins)
+                    .frame(height: 460)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.line, lineWidth: 1))
+            }
+            .padding(.top, 4)
+        }
     }
 }
 
