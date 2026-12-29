@@ -101,55 +101,61 @@ struct SearchView: View {
     }
 
     private var routeCard: some View {
-        HStack(alignment: .center, spacing: 8) {
-            endpoint(label: "From", code: vm.originCode, align: .leading) { sheet = .origin }
-            swap
-            endpoint(label: "To", code: vm.destinationCode, align: .trailing) { sheet = .destination }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity)
-        .cardStyle()
-    }
-
-    private func endpoint(label: String, code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(alignment: align, spacing: 10) {
-                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim)
-                letterBoxes(code)
-                Text(code.isEmpty ? "Choose" : vm.airportName(code))
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func letterBoxes(_ code: String) -> some View {
-        let chars = Array(code.uppercased().prefix(3))
-        return HStack(spacing: 4) {
-            ForEach(0..<3, id: \.self) { i in
-                Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.system(size: 20, weight: .heavy))
-                    .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
-                    .frame(width: 32, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHi))
-            }
-        }
-    }
-
-    private var swap: some View {
         ZStack {
-            Arc().stroke(style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                .foregroundStyle(Theme.inkFaint.opacity(0.6))
-                .frame(width: 64, height: 26)
+            // Dashed flight-path arc sweeping across the gap behind the swap.
+            RouteArc()
+                .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                .foregroundStyle(Theme.accent.opacity(0.45))
+                .frame(height: 30)
+                .padding(.horizontal, 64)
+                .offset(y: -1)
+
+            HStack(spacing: 0) {
+                codeGroup("From", vm.originCode, align: .leading) { sheet = .origin }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: 64)
+                codeGroup("To", vm.destinationCode, align: .trailing) { sheet = .destination }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
             Button {
                 let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 42, height: 42).background(Circle().fill(Theme.accent))
+                    .font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 56, height: 56)
+                    .background(Circle().fill(Theme.accent))
             }
             .buttonStyle(.plain)
+            .offset(y: -2)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .cardStyle()
+    }
+
+    private func codeGroup(_ label: String, _ code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(alignment: align, spacing: 7) {
+                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim)
+                letterTiles(code)
+                Text(code.isEmpty ? "Choose" : vm.airportName(code))
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.inkFaint).lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func letterTiles(_ code: String) -> some View {
+        let chars = Array(code.uppercased().prefix(3))
+        return HStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { i in
+                Text(i < chars.count ? String(chars[i]) : "–")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
+                    .frame(width: 40, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surfaceHi))
+            }
         }
     }
 
@@ -330,13 +336,14 @@ struct ConcaveCard: Shape {
     }
 }
 
-/// A gentle arc behind the swap button.
-private struct Arc: Shape {
+/// A gentle dashed flight-path arc from the left code group to the right,
+/// humping up through the middle (behind the swap button).
+private struct RouteArc: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        p.move(to: CGPoint(x: 0, y: rect.maxY))
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY),
-                       control: CGPoint(x: rect.midX, y: -rect.maxY))
+                       control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.4))
         return p
     }
 }
