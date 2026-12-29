@@ -114,7 +114,7 @@ struct SearchView: View {
                 codeGroup("From", vm.originCode, align: .leading) { sheet = .origin }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: 64)
-                codeGroup("To", vm.destinationCode, align: .trailing) { sheet = .destination }
+                codeGroup("From", vm.destinationCode, align: .trailing) { sheet = .destination }
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
@@ -129,41 +129,51 @@ struct SearchView: View {
             .buttonStyle(.plain)
             .offset(y: -2)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 22)
     }
 
     private func codeGroup(_ label: String, _ code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
-            VStack(alignment: align, spacing: 7) {
+            VStack(alignment: align, spacing: 8) {
                 Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim)
                 letterTiles(code)
-                Text(code.isEmpty ? "Choose" : vm.airportName(code))
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.inkFaint).lineLimit(1)
+                Text(cityName(code))
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
             }
         }
         .buttonStyle(.plain)
     }
 
+    /// Full city name only — drop any trailing "(CODE)" the catalog includes.
+    private func cityName(_ code: String) -> String {
+        guard !code.isEmpty else { return "Choose" }
+        let full = vm.airportName(code)
+        if let paren = full.firstIndex(of: "(") {
+            return String(full[..<paren]).trimmingCharacters(in: .whitespaces)
+        }
+        return full
+    }
+
     private func letterTiles(_ code: String) -> some View {
         let chars = Array(code.uppercased().prefix(3))
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
-                    .frame(width: 40, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surfaceHi))
+                    .frame(width: 34, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
             }
         }
     }
 
     private var optionTiles: some View {
         HStack(spacing: 12) {
-            Menu {
-                ForEach(TripType.allCases) { t in Button(t.rawValue) { vm.tripType = t } }
+            Button {
+                vm.tripType = vm.tripType == .round ? .oneWay : .round
             } label: {
                 tile(icon: "arrow.left.arrow.right", value: vm.tripType == .round ? "Return" : "One way")
-            }
+            }.buttonStyle(.plain)
             Button { sheet = .passengers } label: {
                 tile(icon: "person.2.fill", value: "\(vm.passengers.total) People")
             }.buttonStyle(.plain)
