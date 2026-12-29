@@ -7,6 +7,7 @@
 
 import SwiftUI
 import Observation
+import CoreLocation
 
 /// Holds RTL's routes for the UI. One per app; every screen shares what's loaded.
 @MainActor
@@ -45,6 +46,21 @@ final class RtlStore {
     func stop(_ id: String) async throws -> StopBoard { try await transport.stop(id) }
     func tickets(_ id: String) async throws -> Tickets { try await transport.tickets(id) }
     func buy(_ order: TicketOrder) async throws -> PlacedOrder { try await transport.buy(order) }
+    func liveBuses(_ ids: [String]) async -> [String: [Vehicle]] { await transport.liveBuses(ids) }
+
+    /// Bus routes near a coordinate, nearest first. Those with a stop within
+    /// `within` metres; if none, the nearest `limit` routes anyway.
+    func routesNear(_ coord: CLLocationCoordinate2D?, limit: Int = 8, within: Double = 2500) -> [TransitLine] {
+        let lines = busLines
+        guard let coord else { return lines }
+        let here = coord.lngLat
+        func nearestStop(_ l: TransitLine) -> Double {
+            l.stops.map { $0.point.meters(to: here) }.min() ?? .greatestFiniteMagnitude
+        }
+        let sorted = lines.sorted { nearestStop($0) < nearestStop($1) }
+        let near = sorted.filter { nearestStop($0) <= within }
+        return near.isEmpty ? Array(sorted.prefix(limit)) : near
+    }
 }
 
 extension Color {

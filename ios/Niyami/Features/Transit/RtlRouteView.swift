@@ -6,7 +6,7 @@
 //
 
 import SwiftUI
-import MapKit
+import CoreLocation
 
 /// One bus route: its path and stops on the map, live buses moving on it, and a
 /// list of stops you can open.
@@ -51,31 +51,20 @@ struct RtlRouteView: View {
 
     private func content(_ detail: LineDetail) -> some View {
         let color = Color(rtlHex: detail.line.color)
+        let ui = UIColor(rtlHex: detail.line.color)
+        let points = detail.line.stops.map(\.point)
         return VStack(spacing: 0) {
-            Map(initialPosition: .region(region(of: detail.line.stops.map(\.point)))) {
-                ForEach(Array(detail.path.segments.enumerated()), id: \.offset) { _, seg in
-                    MapPolyline(coordinates: seg.map(\.coordinate))
-                        .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                }
-                ForEach(detail.line.stops) { s in
-                    Annotation(s.name, coordinate: s.point.coordinate) {
-                        Circle().fill(Theme.surface)
-                            .frame(width: 11, height: 11)
-                            .overlay(Circle().strokeBorder(color, lineWidth: 3))
-                    }
-                    .annotationTitles(.hidden)
-                }
-                ForEach(live.vehicles) { v in
-                    Annotation("Bus", coordinate: v.point.coordinate) {
-                        Image(systemName: "bus.fill")
-                            .font(.app(11, .bold)).foregroundStyle(.white)
-                            .padding(6)
-                            .background(Circle().fill(color))
-                            .overlay(Circle().strokeBorder(.white, lineWidth: 2))
-                    }
-                    .annotationTitles(.hidden)
-                }
-            }
+            TransitMapView(
+                center: centerOf(points),
+                zoom: fitZoom(points),
+                vehicles: live.vehicles.map {
+                    VehiclePin(id: $0.id, coordinate: $0.point.coordinate, color: ui,
+                               isNearest: false, systemImage: "bus.fill")
+                },
+                stops: detail.line.stops.map { StopPin(id: $0.id, coordinate: $0.point.coordinate, color: ui) },
+                pathSegments: detail.path.segments.map { $0.map(\.coordinate) },
+                pathColor: ui
+            )
             .frame(height: 300)
 
             stopList(detail.line, color: color)
@@ -146,19 +135,25 @@ struct RtlRouteView: View {
         if let l = try? await store.liveLine(lineId) { live = l }
     }
 
-    private func region(of points: [LngLat]) -> MKCoordinateRegion {
-        guard let first = points.first else { return maleRegion }
+    private func centerOf(_ points: [LngLat]) -> CLLocationCoordinate2D {
+        guard let first = points.first else { return maleCenter }
         var minLat = first.lat, maxLat = first.lat, minLng = first.lng, maxLng = first.lng
         for p in points {
             minLat = min(minLat, p.lat); maxLat = max(maxLat, p.lat)
             minLng = min(minLng, p.lng); maxLng = max(maxLng, p.lng)
         }
-        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
-        let span = MKCoordinateSpan(
-            latitudeDelta: max((maxLat - minLat) * 1.4, 0.01),
-            longitudeDelta: max((maxLng - minLng) * 1.4, 0.01)
-        )
-        return MKCoordinateRegion(center: center, span: span)
+        return CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
+    }
+
+    private func fitZoom(_ points: [LngLat]) -> Double {
+        guard let first = points.first else { return 12 }
+        var minLat = first.lat, maxLat = first.lat, minLng = first.lng, maxLng = first.lng
+        for p in points {
+            minLat = min(minLat, p.lat); maxLat = max(maxLat, p.lat)
+            minLng = min(minLng, p.lng); maxLng = max(maxLng, p.lng)
+        }
+        let span = max(maxLat - minLat, maxLng - minLng, 0.004)
+        return min(max(log2(180.0 / span) - 1.3, 10.5), 15)
     }
 }
 
