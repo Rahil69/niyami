@@ -9,8 +9,8 @@ import SwiftUI
 
 struct SearchView: View {
     @Bindable var vm: BookingViewModel
+    @Binding var service: ServiceTab
     @Bindable private var tickets = TicketStore.shared
-    @Environment(\.dismiss) private var dismiss
     @State private var sheet: ActiveSheet?
     @State private var selectedTicket: Ticket?
 
@@ -18,19 +18,20 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack(path: $vm.path) {
-            Group {
+            VStack(spacing: 0) {
+                ServiceTabBar(selection: $service)
+                    .padding(.horizontal, Theme.Metric.gutter)
+                    .padding(.vertical, 8)
                 switch vm.phase {
                 case .loading: loading
                 case .error(let message): errorView(message)
                 default: searchForm
                 }
             }
+            .background(SeaBackground())
             .navigationTitle("Book a flight")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { Task { await vm.resetBrowser() } } label: {
@@ -66,7 +67,6 @@ struct SearchView: View {
             SeaBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    serviceTabs
                     routeCard
                     optionTiles
                     searchButton
@@ -82,25 +82,6 @@ struct SearchView: View {
         .alert("Search", isPresented: .constant(vm.bookingError != nil)) {
             Button("OK") { vm.clearBookingError() }
         } message: { Text(vm.bookingError ?? "") }
-    }
-
-    private var serviceTabs: some View {
-        HStack(spacing: 10) {
-            ForEach(TravelService.all) { s in
-                let active = s.status == .live
-                HStack(spacing: 8) {
-                    Image(systemName: s.systemImage).font(.app(15, .semibold))
-                    Text(s.name).font(.app(15, .semibold))
-                }
-                .foregroundStyle(active ? Theme.ink : Theme.inkFaint)
-                .padding(.horizontal, 18).padding(.vertical, 12)
-                .background(
-                    Capsule().fill(active ? Theme.surface : .clear)
-                        .overlay(Capsule().strokeBorder(active ? Theme.line : .clear, lineWidth: 1))
-                )
-            }
-            Spacer()
-        }
     }
 
     private var routeCard: some View {

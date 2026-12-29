@@ -7,11 +7,9 @@
 
 import SwiftUI
 
-/// App root: the multi-provider hub. Each service opens its own flow.
+/// App root: opens on Maldivian flight search; the top bar switches services.
 struct ContentView: View {
     var body: some View {
-        ServicesHomeView()
-            .tint(Theme.accent)
-            .preferredColorScheme(.light)
+        RootView()
     }
 }

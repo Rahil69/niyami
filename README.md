@@ -1,7 +1,8 @@
 # Niyami
 
-Native iOS and Android booking clients for Maldivian (maldivian.aero). The
-Android app also has RTL's buses and ferries (rtl.mv).
+Native iOS and Android booking clients for Maldivian (maldivian.aero). Both
+also carry RTL's buses and ferries (rtl.mv) — fully on Android, and being
+ported to iOS (see `docs/ios-rtl.md`).
 
 The airline has no public API — a booking crosses three sites and is gated by
 Cloudflare Turnstile and an engine browser-check. Niyami uses a hidden browser
@@ -22,7 +23,10 @@ ios/                       Native iOS app (SwiftUI)
       BookingSession.swift Engine state (pageTicket, jsessionid, pageId) + steps
     Shared/                Models (Airport, FareOption, Traveller, …)
     Support/               DriverWebView, shared chrome
-    Features/              Search · Results · Passengers · Review · Confirmation
+    Features/
+      Root/                App root: opens on flight search, top bar switches service
+      Flights/             Maldivian engine + Search · Results · Passengers · Review
+      Transit/             RTL buses & ferries (see docs/ios-rtl.md)
 android/                   Native Android app (Kotlin and Jetpack Compose)
   app/                     Flights, the start page and flights' card payment
   design/                  Colours, type and parts shared by every screen
