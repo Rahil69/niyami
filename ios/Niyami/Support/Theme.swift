@@ -58,19 +58,24 @@ enum Theme {
     }
 }
 
-// MARK: - Type scale (sans; strong weights carry the hierarchy)
+// MARK: - Type scale (Urbanist; strong weights carry the hierarchy)
 
 extension Font {
-    static let niyamiWordmark = Font.system(size: 22, weight: .heavy)
-    static let niyamiDisplay  = Font.system(size: 30, weight: .bold)
-    static let niyamiTitle    = Font.system(size: 20, weight: .semibold)
-    static let niyamiBody     = Font.system(size: 16, weight: .regular)
-    static let niyamiCaption  = Font.system(size: 13, weight: .medium)
+    /// The app typeface — Urbanist (registered at launch). One place to swap it.
+    static func urbanist(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .custom("Urbanist", size: size).weight(weight)
+    }
+
+    static let niyamiWordmark = Font.urbanist(22, .heavy)
+    static let niyamiDisplay  = Font.urbanist(30, .bold)
+    static let niyamiTitle    = Font.urbanist(20, .semibold)
+    static let niyamiBody     = Font.urbanist(16, .regular)
+    static let niyamiCaption  = Font.urbanist(13, .medium)
     static let niyamiReadout  = Font.system(size: 13, weight: .semibold, design: .monospaced)
 
-    /// Heading at an arbitrary size (kept the name; it's sans now).
+    /// Heading at an arbitrary size.
     static func niyamiSerif(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight)
+        .urbanist(size, weight)
     }
 }
 
@@ -107,7 +112,7 @@ struct BeaconButtonStyle: ButtonStyle {
     var enabled: Bool = true
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 17, weight: .semibold))
+            .font(.urbanist(17, .semibold))
             .foregroundStyle(enabled ? .white : Theme.inkFaint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
@@ -123,7 +128,7 @@ struct Chip: View {
     var textColor: Color = Theme.ink
     var body: some View {
         Text(text)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.urbanist(13, .semibold))
             .foregroundStyle(textColor)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
