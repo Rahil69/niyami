@@ -140,6 +140,54 @@ struct NativeEngineProbe {
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
+    // MARK: - Engine page parsing (native postAction)
+
+    /// Build an `EnginePage` from a form-POST HTML response by extracting the
+    /// embedded `pageDefinitionConfig` — the same blob `readPage` reads from the
+    /// live DOM, but parsed from the raw HTML here.
+    static func parseEnginePage(html: String, url: String) -> EnginePage? {
+        guard let cfg = extractPageConfig(html) else { return nil }
+        return EnginePage(
+            pageId: cfg["pageId"]?.string ?? "UNKNOWN",
+            pageTicket: cfg["pageData"]?["pageTicket"]?.string ?? "",
+            business: cfg["pageData"]?["business"],
+            errors: cfg["pageData"]?["errorList"],
+            url: url
+        )
+    }
+
+    /// Find `"pageDefinitionConfig"` then brace-walk to its matching close,
+    /// respecting strings and escapes (a Swift port of `extractJS`).
+    static func extractPageConfig(_ html: String) -> JSONValue? {
+        guard let key = html.range(of: "\"pageDefinitionConfig\""),
+              let braceStart = html.range(of: "{", range: key.upperBound..<html.endIndex)?.lowerBound
+        else { return nil }
+
+        var depth = 0, inStr = false, esc = false
+        var end: String.Index?
+        var i = braceStart
+        while i < html.endIndex {
+            let ch = html[i]
+            if inStr {
+                if esc { esc = false }
+                else if ch == "\\" { esc = true }
+                else if ch == "\"" { inStr = false }
+            } else if ch == "\"" {
+                inStr = true
+            } else if ch == "{" {
+                depth += 1
+            } else if ch == "}" {
+                depth -= 1
+                if depth == 0 { end = html.index(after: i); break }
+            }
+            i = html.index(after: i)
+        }
+        guard let end,
+              let data = String(html[braceStart..<end]).data(using: .utf8),
+              let value = try? JSONValue(data: data) else { return nil }
+        return value
+    }
+
     /// Classify the reply. Order matters: a challenge can return 200.
     static func classify(status: Int, body: String) -> Kind {
         let b = body.lowercased()

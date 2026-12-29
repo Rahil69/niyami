@@ -36,7 +36,7 @@ struct SearchView: View {
                                 Label("Run native probe (experiment)", systemImage: "flask")
                             }
                             Toggle(isOn: $vm.useNativeEngine) {
-                                Label("Native engine (fare check)", systemImage: "bolt")
+                                Label("Native engine (fare + passenger)", systemImage: "bolt")
                             }
                         }
                     } label: {
