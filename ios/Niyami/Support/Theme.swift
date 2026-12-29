@@ -136,6 +136,17 @@ struct BeaconButtonStyle: ButtonStyle {
     }
 }
 
+// MARK: - Screen helper
+
+extension View {
+    /// The standard dark "Chart & Beacon" background for a scrolling container
+    /// (Form / List / ScrollView): hides the system grouped background and lays
+    /// the sea + chart grid behind.
+    func niyamiScreen() -> some View {
+        scrollContentBackground(.hidden).background(SeaBackground())
+    }
+}
+
 // MARK: - Color(hex:)
 
 extension Color {

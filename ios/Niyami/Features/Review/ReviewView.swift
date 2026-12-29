@@ -13,41 +13,45 @@ struct ReviewView: View {
 
     var body: some View {
         Form {
-            Section("Itinerary") {
+            Section {
                 LabeledContent("Route", value: vm.selectedFare?.routeLabel ?? "—")
                 LabeledContent("Total", value: vm.selectedFare?.priceText ?? "—")
                 if let ref = vm.summary?.recLoc, !ref.isEmpty {
                     LabeledContent("Reference", value: ref)
                 }
-            }
+            } header: { Text("Itinerary").font(.niyamiCaption).foregroundStyle(Theme.inkDim) }
+            .listRowBackground(Theme.surface)
 
-            Section("Passengers") {
+            Section {
                 ForEach(vm.travellers) { traveller in
                     LabeledContent(traveller.label,
                                    value: "\(traveller.title) \(traveller.firstName) \(traveller.lastName)")
                 }
-            }
+            } header: { Text("Passengers").font(.niyamiCaption).foregroundStyle(Theme.inkDim) }
+            .listRowBackground(Theme.surface)
 
             Section {
                 Toggle("Remember my details", isOn: $vm.rememberDetails)
                 Toggle("I accept the Terms & Conditions", isOn: $vm.acceptedTerms)
             }
+            .listRowBackground(Theme.surface)
 
             Section {
-                Label("Continuing holds the seats and opens the airline's secure card page. This can't be undone.",
+                Label("Continuing holds the seats and opens the secure card page. This can't be undone.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.beacon)
             }
-
-            Section {
-                Button(role: .destructive) {
-                    confirming = true
-                } label: {
-                    HStack { Spacer(); Text("Continue to payment"); Spacer() }
-                }
+            .listRowBackground(Theme.beacon.opacity(0.12))
+        }
+        .niyamiScreen()
+        .safeAreaInset(edge: .bottom) {
+            Button { confirming = true } label: { Text("Continue to payment") }
+                .buttonStyle(BeaconButtonStyle(enabled: !vm.booking && vm.acceptedTerms))
                 .disabled(vm.booking || !vm.acceptedTerms)
-            }
+                .padding(.horizontal, Theme.Metric.gutter)
+                .padding(.vertical, 12)
+                .background(.ultraThinMaterial)
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)

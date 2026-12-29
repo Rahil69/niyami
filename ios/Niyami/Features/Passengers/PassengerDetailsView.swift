@@ -48,14 +48,15 @@ struct PassengerDetailsView: View {
                                in: Date()..., displayedComponents: .date)
                 } header: {
                     HStack {
-                        Text(traveller.label)
+                        Text(traveller.label).font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                         Spacer()
                         savedMenu(for: traveller)
                     }
                 }
+                .listRowBackground(Theme.surface)
             }
 
-            Section("Contact") {
+            Section {
                 TextField("Email", text: $vm.contact.email)
                     .keyboardType(.emailAddress)
                     .textContentType(.emailAddress)
@@ -71,18 +72,21 @@ struct PassengerDetailsView: View {
                         .keyboardType(.phonePad)
                 }
                 hint("Enter a valid mobile number.", show: !vm.contact.mobile.isEmpty && !vm.contact.mobileValid)
+            } header: {
+                Text("Contact").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
             }
-
-            Section {
-                Button {
-                    Task { await vm.submitPassengerDetails() }
-                } label: {
-                    HStack { Spacer(); Label("Continue to review", systemImage: "arrow.right"); Spacer() }
-                }
-                .disabled(!detailsComplete || vm.booking)
+            .listRowBackground(Theme.surface)
+        }
+        .niyamiScreen()
+        .safeAreaInset(edge: .bottom) {
+            Button { Task { await vm.submitPassengerDetails() } } label: {
+                Label("Continue to review", systemImage: "arrow.right")
             }
-            .listRowBackground(detailsComplete ? Color.accentColor : Color.gray)
-            .foregroundStyle(.white)
+            .buttonStyle(BeaconButtonStyle(enabled: detailsComplete && !vm.booking))
+            .disabled(!detailsComplete || vm.booking)
+            .padding(.horizontal, Theme.Metric.gutter)
+            .padding(.vertical, 12)
+            .background(.ultraThinMaterial)
         }
         .navigationTitle("Passengers")
         .navigationBarTitleDisplayMode(.inline)

@@ -27,8 +27,9 @@ struct ResultsView: View {
                             Label("Round-trip booking isn't wired up yet — these are view-only.",
                                   systemImage: "info.circle")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.inkDim)
                         }
+                        .listRowBackground(Theme.surface)
                     }
                     Section {
                         ForEach(vm.results) { option in
@@ -39,7 +40,9 @@ struct ResultsView: View {
                             .disabled(!vm.canBook || vm.booking)
                         }
                     }
+                    .listRowBackground(Theme.surface)
                 }
+                .niyamiScreen()
             }
         }
         .navigationTitle(vm.results.isEmpty ? "Results" : "\(vm.results.count) fares")
@@ -57,16 +60,16 @@ struct FareRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(option.routeLabel).font(.headline)
+                Text(option.routeLabel).font(.headline).foregroundStyle(Theme.ink)
                 if let seats = option.seatsLeft {
                     Text("\(seats) seat\(seats == 1 ? "" : "s") left")
                         .font(.caption)
-                        .foregroundStyle(seats <= 3 ? .orange : .secondary)
+                        .foregroundStyle(seats <= 3 ? Theme.beacon : Theme.inkDim)
                 }
             }
             Spacer()
-            Text(option.priceText).font(.headline.monospacedDigit())
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            Text(option.priceText).font(.headline.monospacedDigit()).foregroundStyle(Theme.ink)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.inkFaint)
         }
         .padding(.vertical, 4)
         .contentShape(.rect)

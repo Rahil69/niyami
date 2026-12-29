@@ -17,8 +17,9 @@ struct CardPaymentView: View {
         Form {
             summary
             cardSection
-            paySection
         }
+        .niyamiScreen()
+        .safeAreaInset(edge: .bottom) { payBar }
         .navigationTitle("Payment")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(vm.booking)
@@ -41,6 +42,7 @@ struct CardPaymentView: View {
                 row("Pay to", page.merchantName.isEmpty ? "Maldivian" : page.merchantName)
                 row("Amount", "\(page.currency) \(String(format: "%.2f", page.amount))")
             }
+            .listRowBackground(Theme.surface)
         }
     }
 
@@ -60,35 +62,29 @@ struct CardPaymentView: View {
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
         } header: {
-            Text("Card")
+            Text("Card").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
         } footer: {
             Label("Your card details are encrypted on this device and sent straight to Bank of Maldives. Nothing is stored.",
                   systemImage: "lock.fill")
                 .font(.caption)
+                .foregroundStyle(Theme.inkDim)
         }
+        .listRowBackground(Theme.surface)
     }
 
-    private var paySection: some View {
-        Section {
-            Button {
-                Task { await vm.payByCard() }
-            } label: {
-                HStack {
-                    Spacer()
-                    payLabel
-                    Spacer()
-                }
-            }
+    private var payBar: some View {
+        Button { Task { await vm.payByCard() } } label: { payLabel }
+            .buttonStyle(BeaconButtonStyle(enabled: !vm.booking && vm.cardFormValid))
             .disabled(vm.booking || !vm.cardFormValid)
-        }
-        .listRowBackground(Color.accentColor)
-        .foregroundStyle(.white)
+            .padding(.horizontal, Theme.Metric.gutter)
+            .padding(.vertical, 12)
+            .background(.ultraThinMaterial)
     }
 
     @ViewBuilder
     private var payLabel: some View {
         if vm.booking {
-            ProgressView().tint(.white)
+            ProgressView().tint(Theme.seaDeep)
         } else {
             Label("Pay now", systemImage: "creditcard.fill")
         }
@@ -108,9 +104,9 @@ struct CardPaymentView: View {
 
     private func row(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).foregroundStyle(.secondary)
+            Text(label).foregroundStyle(Theme.inkDim)
             Spacer()
-            Text(value).fontWeight(.medium)
+            Text(value).fontWeight(.medium).foregroundStyle(Theme.ink)
         }
     }
 }
@@ -128,11 +124,13 @@ private struct OTPSheet: View {
                         .textContentType(.oneTimeCode)
                         .font(.title2.monospacedDigit())
                 } header: {
-                    Text("Enter the code")
+                    Text("Enter the code").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                 } footer: {
-                    Text(footerText).foregroundStyle(vm.otpRetry ? .red : .secondary)
+                    Text(footerText).foregroundStyle(vm.otpRetry ? Theme.beacon : Theme.inkDim)
                 }
+                .listRowBackground(Theme.surface)
             }
+            .niyamiScreen()
             .navigationTitle("Confirm payment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
