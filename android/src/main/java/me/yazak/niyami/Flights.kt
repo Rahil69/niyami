@@ -11,7 +11,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -57,7 +56,10 @@ private val services = listOf("Flights", "Ferry", "Rides", "More")
 @Composable
 fun Tabs() {
     Row(
-        Modifier.padding(bottom = 8.dp).shadow(10.dp, CircleShape).background(Paper).padding(10.dp)
+        Modifier.padding(bottom = 8.dp)
+            .background(Paper, CircleShape)
+            .border(1.dp, LineColor, CircleShape)
+            .padding(10.dp)
     ) {
         listOf(Icons.Default.Home, Icons.Default.Map, Icons.Default.Work, Icons.Default.Person)
             .forEachIndexed { i, icon ->
@@ -89,12 +91,13 @@ fun Home(open: () -> Unit) {
             .clip(CircleShape)
             .background(Paper)
             .clickable(onClick = open)
-            .padding(11.dp),
+            .border(1.dp, LineColor, CircleShape)
+            .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.Search, null, tint = Dim)
-        Text("Search flights & islands", Modifier.weight(1f), Dim)
+        Icon(Icons.Default.Search, null, Modifier.size(19.dp), tint = Faint)
+        Text("Search flights & islands", Modifier.weight(1f), Faint)
         Icon(
             Icons.Default.Tune,
             null,
@@ -131,11 +134,15 @@ fun Home(open: () -> Unit) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Section("Popular islands")
+        Section("Popular islands", 22)
         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
             islands.forEach { island ->
                 Column(
-                    Modifier.width(200.dp).clip(Round).background(Paper).clickable(onClick = open)
+                    Modifier.width(200.dp)
+                        .border(1.dp, LineColor, Round)
+                        .clip(Round)
+                        .background(Paper)
+                        .clickable(onClick = open)
                 ) {
                     Box(
                         Modifier.fillMaxWidth()
@@ -159,8 +166,17 @@ fun Home(open: () -> Unit) {
                         Title(island.name, 19)
                         Text(island.area, color = Dim, fontSize = 13.sp)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Star, null, Modifier.size(17.dp), Color(0xffffac28))
-                            Text("  ${island.detail}", fontSize = 13.sp)
+                            Icon(Icons.Default.Star, null, Modifier.size(13.dp), Accent)
+                            Text(
+                                " " + island.detail.substringBefore(" "),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                " · " + island.detail.substringAfter("·").trim(),
+                                fontSize = 13.sp,
+                                color = Faint,
+                            )
                         }
                     }
                 }
