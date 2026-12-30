@@ -133,9 +133,25 @@ struct SearchView: View {
             VStack(alignment: align, spacing: 8) {
                 Text(label).font(.app(13, .medium)).foregroundStyle(Theme.inkDim)
                 letterTiles(code)
+                let city = cityName(code)
+                if !city.isEmpty {
+                    Text(city).font(.app(13, .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
+                }
             }
         }
         .buttonStyle(.plain)
+    }
+
+    /// The airport's place name under the code: "Malé (MLE)" → "Malé",
+    /// "Addu City (GAN)" → "Addu".
+    private func cityName(_ code: String) -> String {
+        guard !code.isEmpty else { return "" }
+        var s = vm.airportName(code)
+        if s == code { return "" }
+        if let r = s.range(of: #"\s*\([^)]*\)\s*$"#, options: .regularExpression) { s.removeSubrange(r) }
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasSuffix(" City") { s = String(s.dropLast(5)).trimmingCharacters(in: .whitespaces) }
+        return s
     }
 
     private func letterTiles(_ code: String) -> some View {
@@ -143,7 +159,7 @@ struct SearchView: View {
         return HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { i in
                 Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.app(22, .medium))
+                    .font(.app(22, .semibold))
                     .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
                     .frame(width: 30, height: 44)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
