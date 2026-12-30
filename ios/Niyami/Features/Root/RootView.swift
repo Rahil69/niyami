@@ -71,7 +71,7 @@ struct ServiceTabBar: View {
                     }
                     .foregroundStyle(active ? Theme.ink : Theme.inkFaint)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 17)
                     .background(
                         Capsule().fill(active ? Theme.surface : .clear)
                             .overlay(Capsule().strokeBorder(active ? Theme.line : .clear, lineWidth: 1))
@@ -96,15 +96,14 @@ struct HeaderCircle: View {
     }
 }
 
-/// The app header: a menu button, the centred logo + "niyami" wordmark, and a
-/// trailing button. A real logo goes left of the wordmark later.
+/// The app header: just the centred logo + "niyami" wordmark, with an optional
+/// trailing button (the flight page's menu). A real logo goes left of the
+/// wordmark later.
 struct NiyamiHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack {
-            HeaderCircle(system: "line.3.horizontal")
-            Spacer()
+        ZStack {
             HStack(spacing: 9) {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(LinearGradient(colors: [Theme.accentSoft1, Theme.accent],
@@ -113,14 +112,14 @@ struct NiyamiHeader<Trailing: View>: View {
                     .overlay(Image(systemName: "paperplane.fill").font(.app(13, .bold)).foregroundStyle(.white))
                 Text("niyami").font(.niyamiWordmark).foregroundStyle(Theme.ink)
             }
-            Spacer()
-            trailing
+            HStack { Spacer(); trailing }
         }
         .padding(.horizontal, Theme.Metric.gutter)
-        .frame(height: 52)
+        .padding(.top, 10)
+        .frame(height: 58, alignment: .bottom)
     }
 }
 
-extension NiyamiHeader where Trailing == HeaderCircle {
-    init() { self.init { HeaderCircle(system: "bell") } }
+extension NiyamiHeader where Trailing == EmptyView {
+    init() { self.init { EmptyView() } }
 }
