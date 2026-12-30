@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +29,9 @@ sealed interface PayProblem {
 
     /** The connection failed before the card was used. */
     data object NotSent : PayProblem
+
+    /** The bank asks for something else than was agreed to. */
+    data class OtherAmount(val amount: String) : PayProblem
 
     /** The card was used, and the bank hasn't said how it ended. [why] is what went wrong. */
     data class Unsure(val why: String) : PayProblem
@@ -74,7 +78,12 @@ class Checkout(private val state: SavedStateHandle, private val makeBank: () -> 
         if (paid == null) start()
     }
 
-    fun open(url: String) {
+    /** What the typed card pays as soon as the bank asks for it. Forgotten when the app is closed. */
+    private var agreed: Double? = null
+
+    /** Opens the payment. With an [amount] that was agreed to, the card that was typed pays it right away. */
+    fun open(url: String, amount: Double? = null) {
+        agreed = amount
         keep(url)
         state["web"] = false
         start()
@@ -108,6 +117,7 @@ class Checkout(private val state: SavedStateHandle, private val makeBank: () -> 
                     result.page.supportsCard -> {
                         page = result.page
                         step = Step.CARD
+                        payAgreed(result.page)
                     }
                     else -> payOnWeb()
                 }
@@ -115,6 +125,14 @@ class Checkout(private val state: SavedStateHandle, private val makeBank: () -> 
                 is PageResult.Error -> step = Step.FAILED
             }
         }
+    }
+
+    private fun payAgreed(page: BmlCardPayClient.PayPage) {
+        val amount = agreed ?: return
+        agreed = null
+        if (!card.isValid) return
+        // Never charges a figure that was not on the button.
+        if (page.currency == "MVR" && abs(page.amount - amount) < .005) pay() else problem = PayProblem.OtherAmount(page.amountText)
     }
 
     fun retry() = start()

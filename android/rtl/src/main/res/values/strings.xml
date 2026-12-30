@@ -34,10 +34,6 @@
     <string name="problem_no_birth_date">Enter the date of birth</string>
     <string name="problem_too_old">This ticket is for up to %1$s years</string>
     <string name="flights">Flights</string>
-    <string name="book_bus">Book a bus</string>
-    <string name="book_ferry">Book a ferry</string>
-    <string name="show_more">Show more</string>
-    <string name="show_less">Show less</string>
     <string name="close">Close</string>
     <string name="loading_route">Loading the route</string>
     <string name="ferry">Ferry</string>
@@ -120,7 +116,6 @@
     <string name="email_order">RTL gets this with your order.</string>
     <string name="not_charged">%1$s You have not been charged.</string>
     <string name="choose_journey">Choose a journey</string>
-    <string name="pay_on_rtl">You pay by card through Bank of Maldives, in the next step.</string>
     <string name="only_today">RTL only publishes the departures left in the day. Tomorrow\'s appear after midnight.</string>
     <string name="choose_other_stop">Choose another stop to see its times.</string>
     <string name="next">Next</string>
@@ -264,16 +259,9 @@
     <string name="sits_with">Sits with</string>
     <string name="choose">Choose</string>
     <string name="search_places">Search stops and islands</string>
-    <string name="search_buses">Search buses</string>
-    <string name="search_ferries">Search ferries</string>
+    <string name="search_buses">Search Buses</string>
+    <string name="search_ferries">Search Ferries</string>
     <string name="close_search">Close search</string>
-    <string name="select_bus">Select bus</string>
-    <string name="select_ferry">Select ferry</string>
-    <string name="no_rides">No single route goes between these stops.</string>
-    <plurals name="stop_count">
-        <item quantity="one">%1$d stop</item>
-        <item quantity="other">%1$d stops</item>
-    </plurals>
     <plurals name="ticket_count">
         <item quantity="one">%1$d ticket</item>
         <item quantity="other">%1$d tickets</item>
@@ -288,13 +276,33 @@
     <string name="left">%1$d left</string>
     <string name="sold_out">Full</string>
     <string name="taxi">Taxi</string>
-    <string name="book_taxi">Book a taxi</string>
     <string name="no_taxis">Taxis aren\'t here yet</string>
-    <string name="no_taxis_detail">Niyami isn\'t connected to a taxi service yet. You\'ll book one here once it is.</string>
+    <string name="no_taxis_detail">No taxi operator is connected. Avas and other rides are on the way.</string>
     <string name="no_current">No tickets to use</string>
     <string name="no_current_detail">Your expired tickets are inside.</string>
     <string name="until">Until %1$s</string>
     <string name="your_tickets">Your tickets</string>
     <string name="no_bus_tickets">Your bus tickets appear here.</string>
     <string name="no_ferry_tickets">Your ferry tickets appear here.</string>
+    <string name="show_more">Show more</string>
+    <string name="show_map">Show map</string>
+    <string name="hide_map">Hide map</string>
+    <string name="one_way">One way</string>
+    <string name="return_trip">Return</string>
+    <string name="today">Today</string>
+    <plurals name="travellers">
+        <item quantity="one">%1$d Person</item>
+        <item quantity="other">%1$d People</item>
+    </plurals>
+    <string name="no_direct">No direct route between these places</string>
+    <string name="arriving_now">Arriving now</string>
+    <string name="in_minutes">In %1$d min</string>
+    <string name="next_at">Next at %1$s</string>
+    <string name="on_the_road">On the road</string>
+    <string name="none_now">None right now</string>
+    <string name="following">Following</string>
+    <string name="no_return">RTL only sells single tickets for this route. Buy another one for the way back.</string>
+    <string name="pay">Pay</string>
+    <string name="other_amount">The bank is asking for %1$s, which is not what the button said. Press Pay again if that is all right.</string>
 </resources>
+

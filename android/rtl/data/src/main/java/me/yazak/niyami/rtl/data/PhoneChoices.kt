@@ -17,4 +17,8 @@ class PhoneChoices(context: Context) : Choices {
     override var saved: List<String>
         get() = kept.getString("saved", null)?.split("\n")?.filter { it.isNotEmpty() }.orEmpty()
         set(value) = kept.edit { putString("saved", value.joinToString("\n")) }
+
+    override var email: String
+        get() = kept.getString("email", null).orEmpty()
+        set(value) = kept.edit { putString("email", value) }
 }

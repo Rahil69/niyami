@@ -16,7 +16,7 @@ class WalletTest {
         FlightTicket("MLE", to, "Male", "City $to", "Maldivian", "REF$to", LocalDate.of(2027, 1, 5), "MVR 1,687", true)
 
     @Test
-    fun theWalletShowsTwoTicketsAndOpensAllOfThem() {
+    fun theWalletShowsTheNextTicketAndOpensAllOfThem() {
         val all = mutableStateListOf<FlightTicket>()
         ui.setContent { NiyamiTheme { YourFlights(all) } }
         ui.onNodeWithText("No tickets yet").assertIsDisplayed()
@@ -26,7 +26,7 @@ class WalletTest {
         ui.runOnIdle { all += listOf(ticket("GAN"), ticket("HAQ"), ticket("FVM")) }
         ui.onNodeWithText("No tickets yet").assertDoesNotExist()
         ui.onNodeWithText("GAN", useUnmergedTree = true).assertIsDisplayed()
-        ui.onNodeWithText("HAQ", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("HAQ", useUnmergedTree = true).assertDoesNotExist()
         ui.onNodeWithText("FVM", useUnmergedTree = true).assertDoesNotExist()
 
         ui.onNodeWithContentDescription("Your tickets, 3").performClick()
@@ -36,5 +36,19 @@ class WalletTest {
         ui.onNodeWithText("Done").performScrollTo().performClick()
         // Back to the list.
         ui.onNodeWithText("REFHAQ").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun theNextFlightIsInFront() {
+        val today = LocalDate.now()
+        ui.setContent {
+            NiyamiTheme {
+                YourFlights(listOf(ticket("GAN").copy(date = today.plusDays(9)), ticket("HAQ").copy(date = today.minusDays(1)), ticket("FVM").copy(date = today.plusDays(2))))
+            }
+        }
+        ui.onNodeWithText("FVM", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("Your tickets, 3").performClick()
+        ui.onNodeWithText("FLOWN").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("ACTIVE").assertCountEquals(2)
     }
 }

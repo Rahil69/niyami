@@ -49,13 +49,16 @@ import me.yazak.niyami.rtl.domain.TicketType
 import me.yazak.niyami.rtl.domain.Tickets
 import me.yazak.niyami.rtl.domain.isEmail
 import me.yazak.niyami.rtl.domain.tidy
+import me.yazak.niyami.rtl.domain.islandKey
+import me.yazak.niyami.pay.CardFields
+import androidx.compose.material.icons.filled.CreditCard
 import me.yazak.niyami.support.BottomAction
 import me.yazak.niyami.support.FormSection
 import me.yazak.niyami.support.StepperRow
 import me.yazak.niyami.support.TextRow
 import me.yazak.niyami.support.Theme
 
-/** Orders tickets, which are then paid for on RTL's own page. */
+/** Orders tickets and pays for them, starting from the trip that was searched for. */
 @Composable
 fun TicketScreen(line: Line, trips: List<FerryTrip>?, now: Now, model: RtlModel) {
     DisposableEffect(Unit) { onDispose(model::clearOrderError) }
@@ -77,11 +80,19 @@ fun TicketScreen(line: Line, trips: List<FerryTrip>?, now: Now, model: RtlModel)
 
 @Composable
 private fun Order(line: Line, tickets: Tickets, model: RtlModel) {
-    var code by rememberSaveable { mutableStateOf(tickets.types.first().code) }
-    var count by rememberSaveable { mutableIntStateOf(1) }
-    var from by rememberSaveable { mutableStateOf<String?>(null) }
-    var to by rememberSaveable { mutableStateOf<String?>(null) }
-    var email by rememberSaveable { mutableStateOf("") }
+    val trip = model.screen as? Screen.Ticket
+    // A return is only sold on some routes.
+    val single = tickets.types.find { it.name.contains("single", ignoreCase = true) } ?: tickets.types.first()
+    val both = tickets.types.find { it.name.contains("return", ignoreCase = true) }
+    val start = if (trip?.round == true) both ?: single else single
+    fun placeOf(name: String?) = name?.ifEmpty { null }?.let { start.places.find { place -> islandKey(place.name) == islandKey(it) }?.code }
+    val sold = remember { (placeOf(trip?.from) to placeOf(trip?.to)).takeIf { (a, b) -> start.fares.any { it.from == a && it.to == b } } }
+    var code by rememberSaveable { mutableStateOf(start.code) }
+    var count by rememberSaveable { mutableIntStateOf((trip?.count ?: 1).coerceIn(1, tickets.maxTickets.coerceAtLeast(1))) }
+    var from by rememberSaveable { mutableStateOf(sold?.first) }
+    var to by rememberSaveable { mutableStateOf(sold?.second) }
+    var email by rememberSaveable { mutableStateOf(model.email) }
+    val card = model.checkout.card
     var checked by rememberSaveable { mutableStateOf(false) }
     val busy = model.ordering
     val type = tickets.types.find { it.code == code } ?: tickets.types.first()
@@ -115,17 +126,22 @@ private fun Order(line: Line, tickets: Tickets, model: RtlModel) {
                     help = stringResource(R.string.email_order),
                 )
             }
+            CardFields(card, enabled = !busy)
             TicketStub(line, "$count × ${type.name}", fare?.let { money(it * count) })
+            if (trip?.round == true && both == null) Muted(stringResource(R.string.no_return))
             Problem(model.orderError?.let { stringResource(R.string.not_charged, it.text()) })
-            Muted(stringResource(R.string.pay_on_rtl))
         }
         BottomAction(
-            stringResource(R.string.continue_to_payment),
+            if (fare == null) stringResource(R.string.pay) else stringResource(R.string.pay_amount, money(fare * count)),
             onClick = {
                 checked = true
-                if (isEmail(email.trim())) model.order(TicketOrder(line.id, type.code, count, email.trim(), from, to))
+                if (isEmail(email.trim()) && fare != null) {
+                    model.email = email.trim()
+                    model.order(TicketOrder(line.id, type.code, count, email.trim(), from, to), fare * count)
+                }
             },
-            enabled = fare != null,
+            enabled = fare != null && card.isValid,
+            icon = Icons.Default.CreditCard,
             busy = busy,
         )
     }

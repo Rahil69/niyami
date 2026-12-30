@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 import me.yazak.niyami.pay.CardPayment
 
 enum class Screen(val title: String) {
-    Search("Book a flight"),
+    Search("Flights"),
     Results("Select Flight"),
     Details("Passengers"),
     Saved("Saved passengers"),
@@ -50,6 +50,27 @@ class Booking(
     var date by mutableStateOf(LocalDate.now().plusDays(7))
     var end by mutableStateOf(LocalDate.now().plusDays(10))
     val counts = mutableStateListOf(1, 0, 0)
+
+    /** Until a day is chosen its tile only says what it is for. */
+    var departPicked by mutableStateOf(false)
+    var returnPicked by mutableStateOf(false)
+    private var returnChosen = false
+
+    /** The way back starts on the same day, until another is chosen for it. */
+    fun departOn(day: LocalDate) {
+        date = day
+        departPicked = true
+        if (!returnChosen || end < day) {
+            end = day
+            returnPicked = true
+        }
+    }
+
+    fun returnOn(day: LocalDate) {
+        end = maxOf(day, date)
+        returnPicked = true
+        returnChosen = true
+    }
     var nationality by mutableStateOf("MV")
     var offers by mutableStateOf(emptyList<Fare>())
     lateinit var selected: Fare

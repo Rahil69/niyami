@@ -81,6 +81,9 @@ interface Choices {
 
     /** The IDs of favourite routes. */
     var saved: List<String>
+
+    /** Where tickets are sent. */
+    var email: String
 }
 
 /** A position from the phone. [accuracy] is in metres, and [nanos] counts from when the phone started. */

@@ -108,6 +108,21 @@ import me.yazak.niyami.rtl.domain.stopsOf
 import me.yazak.niyami.rtl.domain.title
 import me.yazak.niyami.support.NiyamiScreen
 import me.yazak.niyami.support.Theme
+import me.yazak.niyami.support.BOTTOM_BAR
+import me.yazak.niyami.rtl.domain.MALE_CITY
+import me.yazak.niyami.rtl.domain.Network
+import me.yazak.niyami.rtl.domain.networksOf
+import me.yazak.niyami.rtl.domain.metres
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.LocalTaxi
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextAlign
 import me.yazak.niyami.support.paperBackground
 
 private const val MINUTE = 60_000L
@@ -144,10 +159,15 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     val lines = rememberLoaded("lines", every = 2 * MINUTE) { rtl.lines() }
     val stops = remember(lines.data) { stopsOf(lines.data.orEmpty()) }
 
-    val lineId = (screen as? Screen.Route)?.id ?: (screen as? Screen.Ticket)?.lineId
+    val sheet = rememberSheet()
+    val taxis = model.mode == Mode.TAXIS
+    val mapCovered = !wide && (!onMap || taxis || (screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL))
+    // A route that was found shows on the map, below what is opened there.
+    val shownLine = model.shownLine.takeIf { screen == Screen.Home() }
+    val lineId = (screen as? Screen.Route)?.id ?: (screen as? Screen.Ticket)?.lineId ?: shownLine
     val line = rememberLoaded(lineId, every = 2 * MINUTE) { rtl.line(lineId.orEmpty()) }
     val isBus = lineId?.startsWith(Service.BUS.id) == true
-    val live = rememberLoaded(lineId.takeIf { isBus }, LIVE_INTERVAL, KEEP_LIVE) { rtl.live(lineId.orEmpty()) }
+    val live = rememberLoaded(lineId.takeIf { isBus && (shownLine == null || !mapCovered) }, LIVE_INTERVAL, KEEP_LIVE) { rtl.live(lineId.orEmpty()) }
 
     val stopId = (screen as? Screen.StopBoard)?.id
     val board = rememberLoaded(stopId, every = 2 * MINUTE) { rtl.stop(stopId.orEmpty()) }
@@ -163,26 +183,42 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     // --- Map -------------------------------------------------------------------------
 
     val area = model.openAreas[model.mode]
-    // Taxis have no stops, and their map starts where that of the buses does.
-    val taxis = model.mode == Mode.TAXIS
     val inMode = remember(stops, model.mode) { stops.filter { (it.service == Service.BUS) == (model.mode != Mode.FERRIES) } }
     val detail = line.data
     var inView by remember { mutableStateOf<Bounds?>(null) }
     // With a route open, other buses would only be in the way.
     val showAll = onMap && model.mode == Mode.BUSES && lineId == null && sailingId == null
-    val sheet = rememberSheet()
-    val mapCovered = !wide && (!onMap || (screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL))
     val allBuses = rememberAllBuses(rtl, lines.data, { inView }, showAll, mapCovered)
     val showFerries = onMap && model.mode == Mode.FERRIES && lineId == null && sailingId == null
     val allFerries = rememberAllFerries(rtl, liveFerries.data.orEmpty(), lines.data.orEmpty(), { inView }, showFerries, mapCovered)
     val here = (found ?: model.lastPlace)?.takeIf { isServed(it, inMode) }
     LaunchedEffect(here, inMode, model.mode) { here?.let { model.openAreaAround(it, inMode) } }
+    val boarding = model.found?.takeIf { shownLine != null }?.let { found -> found.lines.find { it.id == shownLine }?.let(found::boarding) }
+    LaunchedEffect(live.data) { live.data?.let { if (shownLine != null) model.heard[shownLine] = it } }
+
+    // Where trips start: the visitor's place, or Malé if RTL doesn't run there.
+    val start = here ?: MALE_CITY
+    val networks by produceState(emptyList<Network>(), lines.data, model.mode, start) {
+        val mine = lines.data.orEmpty().filter { it.isIn(model.mode) }
+        value = withContext(Dispatchers.Default) { networksOf(mine).sortedBy { network -> network.places.minOf { it.distance(start) } } }
+    }
+    val known = networks.takeIf { it.firstOrNull()?.lines?.firstOrNull()?.isIn(model.mode) == true }.orEmpty()
+    LaunchedEffect(known, start) {
+        if (known.isEmpty()) return@LaunchedEffect
+        // Gives the first position a moment, before settling for Malé.
+        if (here == null && model.from == null && me.locating) delay(4_000)
+        model.suggest(known, start)
+    }
+    val search = { model.search(known, start, now) { sheet.to(Rise.PEEK) } }
+    LaunchedEffect(model.wantsSearch) { if (model.wantsSearch) search() }
+    LaunchedEffect(sheet, wide) { snapshotFlow { !wide && sheet.rise == Rise.PEEK }.collect { model.mapOpen = it } }
+
     val scene = when {
         ferry != null -> remember(ferry, tracking.data) {
             val color = ferry.color(lines.data.orEmpty())
             ferryScene(ferry, lines.data.orEmpty()).copy(vehicles = tracking.data?.boats.orEmpty().map { MapVehicle(it, color) })
         }
-        lineId != null -> remember(detail, live.data) {
+        lineId != null -> remember(detail, live.data, boarding) {
             if (detail == null) {
                 MapScene()
             } else {
@@ -195,7 +231,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                     vehicles = live.data?.vehicles.orEmpty().map { bus ->
                         MapVehicle(bus, detail.line.color, detail.path.takeUnless { it.isApproximate }?.segments?.singleOrNull())
                     },
-                    focus = Focus("line $lineId", detail.line.stops.map { it.point }),
+                    focus = boarding?.let { Focus("found $lineId ${it.id}", listOf(it.point)) } ?: Focus("line $lineId", detail.line.stops.map { it.point }),
                 )
             }
         }
@@ -226,11 +262,18 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     BackHandler {
         when {
             model.canGoBack -> model.back()
-            !wide && sheet.rise == Rise.FULL -> sheet.to(Rise.HALF)
+            !wide && !taxis && sheet.rise == Rise.PEEK -> sheet.to(Rise.FULL)
             else -> onClose()
         }
     }
 
+    val choose = { tab: ServiceTab ->
+        when (tab) {
+            ServiceTab.FLIGHTS -> onFlights()
+            ServiceTab.RTL -> model.choose(model.lastMode)
+            ServiceTab.TAXI -> model.choose(Mode.TAXIS)
+        }
+    }
     val saved = rememberSaveableStateHolder()
     // A ferry ticket has steps of its own to go back through.
     val backPress = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -243,7 +286,10 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                 is Screen.Home -> Column(Modifier.fillMaxSize().paperBackground().statusBarsPadding()) {
                     when (screen.tab) {
                         Tab.TICKETS -> TicketsScreen(model, model::back)
-                        else -> BrowseScreen(model, lines, stops, liveFerries.data.orEmpty(), sheet = null, onFlights)
+                        else -> {
+                            ServiceBar(ServiceTab.RTL, onSelect = choose)
+                            BrowseScreen(model, lines, stops, known, liveFerries.data.orEmpty(), now, sheet = null, search)
+                        }
                     }
                 }
                 is Screen.Route -> Page(
@@ -252,9 +298,6 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                     star = { StarButton(screen.id in model.savedLines) { model.toggleSaved(screen.id) } },
                 ) {
                     Show(line, stringResource(R.string.loading_route)) { RouteScreen(it, screen.timetable, live, schedules, now, model) }
-                }
-                is Screen.Found -> Page(stringResource(if (screen.from.startsWith(Service.BUS.id)) R.string.select_bus else R.string.select_ferry), model::back) {
-                    Show(lines, stringResource(R.string.loading_routes)) { FoundScreen(screen, it, now, model::open) }
                 }
                 is Screen.Ticket -> Page(stringResource(R.string.book_ticket), { if (!model.ordering) backPress?.onBackPressed() }) {
                     Show(line, stringResource(R.string.loading_route)) { TicketScreen(it.line, schedules.data?.byLine?.get(it.line.id), now, model) }
@@ -293,7 +336,10 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
         mapReady = true
     }
     Box(behind.fillMaxSize()) {
-        val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val status = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        var bar by remember { mutableStateOf(64.dp) }
+        val atHome = !wide && onMap && screen is Screen.Home
+        val top = if (atHome) status + bar else status
         val map: @Composable (Dp) -> Unit = { covered ->
             if (!mapReady) {
                 if (arrived) Box(Modifier.fillMaxSize().background(SEA))
@@ -314,12 +360,31 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
         val followedVehicle = scene.vehicles.find { it.vehicle.id == followed }
         val overlay: @Composable (Modifier) -> Unit = { modifier ->
             Overlay(me, modifier) {
-                if (followedVehicle != null) {
+                // The card of a found route shows it by itself.
+                if (followedVehicle != null && shownLine == null) {
                     Following(followedVehicle, scene.boats, model::open) { followed = null }
                 }
             }
         }
-        if (wide) {
+        val cards: @Composable (Modifier) -> Unit = { modifier ->
+            val found = model.found
+            Box(modifier) {
+                if (screen != Screen.Home()) Unit
+                else if (model.noRoute) NoRoute()
+                else if (found != null) FoundCards(
+                    found, model, schedules.data, now, followed != null,
+                    scene.vehicles.takeIf { it.isNotEmpty() }?.let { buses ->
+                        { followed = if (followed != null) null else buses.minBy { bus -> boarding?.let { metres(it.point, bus.vehicle.point) } ?: 0.0 }.vehicle.id }
+                    },
+                )
+            }
+        }
+        if (taxis) {
+            Column(Modifier.fillMaxSize().graphicsLayer { alpha = arrival.value }.paperBackground().statusBarsPadding()) {
+                ServiceBar(ServiceTab.TAXI, onSelect = choose)
+                Taxis()
+            }
+        } else if (wide) {
             // Beside the map on wide screens.
             Row(Modifier.fillMaxSize().graphicsLayer { alpha = arrival.value }.background(Theme.paper)) {
                 Column(
@@ -331,22 +396,24 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     map(0.dp)
                     overlay(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)))
-                    MapCredit(Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)))
+                    Column(Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(bottom = BOTTOM_BAR)) {
+                        cards(Modifier.widthIn(max = 460.dp).padding(bottom = 8.dp))
+                        MapCredit(Modifier)
+                    }
                 }
             }
         } else {
             val density = LocalDensity.current
             var dock by remember { mutableStateOf(0.dp) }
-            val home = onMap && screen is Screen.Home
             // Screen readers should not reach the map behind a page.
             Box(if (onMap) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) {
                 map(dock)
-                if (onMap && arrived) overlay(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))
+                if (onMap && arrived) overlay(Modifier.padding(top = top).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
             }
             when {
-                home -> HomeSheet(sheet, arrival::value, onCovered = { dock = it }) { measured ->
+                atHome -> HomeSheet(sheet, arrival::value, status, bar, { bar = it }, choose, model.found != null || model.noRoute, cards, onCovered = { dock = it }) { measured ->
                     saved.SaveableStateProvider("sheet") {
-                        BrowseScreen(model, lines, stops, liveFerries.data.orEmpty(), sheet, onFlights, settled, measured)
+                        BrowseScreen(model, lines, stops, known, liveFerries.data.orEmpty(), now, sheet, search, settled, measured)
                     }
                 }
                 onMap -> Column(
@@ -371,49 +438,82 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
 /** Where the flights stop showing and the map starts, on the way from one to the other. */
 private const val TURN = 0.35f
 
+/** There is nobody to order one from yet, and the page says so. */
+@Composable
+private fun Taxis() = Column(
+    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(bottom = BOTTOM_BAR + 48.dp),
+    Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    Alignment.CenterHorizontally,
+) {
+    Box(Modifier.size(72.dp).background(Theme.surface, CircleShape).border(1.dp, Theme.line, CircleShape), Alignment.Center) {
+        Icon(Icons.Filled.LocalTaxi, null, Modifier.size(30.dp), tint = Theme.inkFaint)
+    }
+    Text(stringResource(R.string.no_taxis), style = Theme.heading(20), color = Theme.ink, textAlign = TextAlign.Center)
+    Text(stringResource(R.string.no_taxis_detail), Modifier.widthIn(max = 280.dp), style = Theme.body, color = Theme.inkDim, textAlign = TextAlign.Center)
+}
+
 /**
- * The sheet with everything that isn't open on the map. While RTL arrives it is still the whole
- * page, as flights are, and folds down to show the map behind it.
+ * The page, which covers the map below the services until it is pulled down. Then only where the
+ * trip goes still shows, with the found routes on [cards] above it.
  */
 @Composable
 private fun HomeSheet(
     sheet: SheetState,
     arrival: () -> Float,
+    status: Dp,
+    bar: Dp,
+    onBar: (Dp) -> Unit,
+    onChoose: (ServiceTab) -> Unit,
+    hasCards: Boolean,
+    cards: @Composable (Modifier) -> Unit,
     onCovered: (Dp) -> Unit,
     content: @Composable (onMeasured: (Int?, Int?) -> Unit) -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = LocalDensity.current
     val height = constraints.maxHeight.toFloat()
-    val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical).asPaddingValues()
+    val foot = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     // Close to what they turn out to be, so that nothing jumps once they are measured.
-    var head by remember { mutableIntStateOf(with(density) { 137.dp.roundToPx() }) }
-    var search by remember { mutableIntStateOf(with(density) { 190.dp.roundToPx() }) }
-    val foot = with(density) { insets.calculateBottomPadding().toPx() }
-    val peek = height - head - foot
-    val half = (peek - search - with(density) { 16.dp.toPx() }).coerceAtLeast(height * .2f)
-    val full = with(density) { (insets.calculateTopPadding() + 8.dp).toPx() }
+    var head by remember { mutableIntStateOf(with(density) { 75.dp.roundToPx() }) }
+    var places by remember { mutableIntStateOf(with(density) { 130.dp.roundToPx() }) }
+    val full = with(density) { (status + bar).toPx() }
+    val peek = (height - head - places - with(density) { foot.toPx() }).coerceAtLeast(full)
     // Before anything is placed, as the parts that travel need to know where to.
-    remember(sheet, peek, half, full) { sheet.also { it.measure(peek, half, full) } }
-    val covered = with(density) { (height - if (sheet.rested == Rise.PEEK) peek else half).toDp() }
+    remember(sheet, peek, full) { sheet.also { it.measure(peek, full) } }
+    val shown = with(density) { (height - peek).toDp() }
+    val covered = shown + if (hasCards) FOUND_CARD + FOUND_GAP else 0.dp
     LaunchedEffect(covered) { onCovered(covered) }
 
-    val top = { sheet.top ?: half }
-    MapCredit(
-        Modifier.padding(horizontal = 12.dp).graphicsLayer {
-            translationY = top() - size.height - 8.dp.toPx()
-            alpha = if (sheet.rise == Rise.FULL) 0f else ((arrival() - TURN) / (1 - TURN)).coerceIn(0f, 1f)
-        },
-    )
+    val open by remember { derivedStateOf { sheet.opened > 0f } }
+    if (open) {
+        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = shown + 8.dp).graphicsLayer { alpha = (sheet.opened * 2 - 1).coerceIn(0f, 1f) }) {
+            MapCredit(Modifier.padding(horizontal = 12.dp))
+            if (hasCards) cards(Modifier.padding(top = 8.dp, bottom = FOUND_GAP - 8.dp))
+        }
+    }
+    // The services stay where they are, and the page behind them goes.
+    Box(Modifier.fillMaxWidth().graphicsLayer { alpha = (arrival() / TURN).coerceIn(0f, 1f) }) {
+        Box(Modifier.matchParentSize().drawBehind { drawRect(Theme.paper, alpha = (1 - sheet.opened * 4).coerceIn(0f, 1f)) })
+        ServiceBar(
+            ServiceTab.RTL,
+            Modifier.padding(top = status).onSizeChanged { onBar(with(density) { it.height.toDp() }) },
+            overMap = open,
+            onChoose,
+        )
+    }
+    val top = { sheet.top ?: full }
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = top() * ((arrival() - TURN) / (1 - TURN)).coerceIn(0f, 1f)
+                translationY = top()
                 alpha = (arrival() / TURN).coerceIn(0f, 1f)
-                // One shape, which needs no layer to fade.
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            .paperBackground(SheetShape),
+            .drawBehind {
+                // Square while it joins the services above it.
+                val round = CornerRadius(SHEET_CORNER.toPx() * (sheet.opened * 8).coerceIn(0f, 1f))
+                drawRoundRect(Brush.verticalGradient(listOf(Theme.paper, Theme.paperDeep)), size = Size(size.width, size.height + SHEET_CORNER.toPx()), cornerRadius = round)
+            },
     )
     Box(
         Modifier
@@ -425,12 +525,13 @@ private fun HomeSheet(
                 alpha = ((arrival() - .6f) / .4f).coerceIn(0f, 1f)
             },
     ) {
-        content { newHead, newSearch ->
+        content { newHead, newPlaces ->
             newHead?.let { head = it }
-            newSearch?.let { search = it }
+            newPlaces?.let { places = it }
         }
     }
 }
+
 private fun ferryScene(ferry: LiveFerry, lines: List<Line>): MapScene {
     val stops = ferry.stops.mapNotNull { stop -> stop.point?.let { MapStop(null, island(stop.name.orEmpty()).name, it) } }
     val points = stops.map { it.point }
@@ -504,7 +605,7 @@ private fun Card(
 ) {
     val close = model::closeCard
     when (val screen = model.screen) {
-        is Screen.Home, is Screen.Ticket, is Screen.Found, is Screen.Bought -> Unit
+        is Screen.Home, is Screen.Ticket, is Screen.Bought -> Unit
         is Screen.Route -> {
             val open = line.data?.line
             if (open == null) return MapCard(stringResource(R.string.route), close) { Show(line, stringResource(R.string.loading_route)) {} }

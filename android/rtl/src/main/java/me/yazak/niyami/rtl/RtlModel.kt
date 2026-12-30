@@ -9,7 +9,22 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.mutableIntStateOf
+import java.time.LocalDate
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import me.yazak.niyami.rtl.domain.LiveLine
+import me.yazak.niyami.rtl.domain.Network
+import me.yazak.niyami.rtl.domain.Now
+import me.yazak.niyami.rtl.domain.Service
+import me.yazak.niyami.rtl.domain.TravelPlace
+import me.yazak.niyami.rtl.domain.comingTo
+import me.yazak.niyami.rtl.domain.near
+import me.yazak.niyami.rtl.domain.wait
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.yazak.niyami.rtl.domain.BookingRules
@@ -24,13 +39,12 @@ import me.yazak.niyami.rtl.domain.SeatsTaken
 import me.yazak.niyami.rtl.domain.Stop
 import me.yazak.niyami.rtl.domain.TicketOrder
 import me.yazak.niyami.rtl.domain.TransportError
-import me.yazak.niyami.rtl.domain.Trip
 import me.yazak.niyami.rtl.domain.island
 import me.yazak.niyami.rtl.domain.metres
 import me.yazak.niyami.rtl.domain.mvr
 import me.yazak.niyami.rtl.domain.priceOf
 
-/** The pages next to flights. Each has its own search, favourites, routes and tickets. */
+/** What a page is about. Buses and ferries share one, and each has its own trip, favourites, routes and tickets. */
 enum class Mode { BUSES, FERRIES, TAXIS }
 
 @Serializable
@@ -43,11 +57,8 @@ sealed interface Screen {
     data class Route(val id: String, val timetable: Boolean = false, val full: Boolean = false) : Screen
 
     @Serializable
-    /** The routes between two stops. */
-    data class Found(val from: String, val to: String) : Screen
-
-    @Serializable
-    data class Ticket(val lineId: String) : Screen
+    /** A ticket for a route, for the trip that was searched for if there was one. Places are by name. */
+    data class Ticket(val lineId: String, val from: String = "", val to: String = "", val count: Int = 1, val round: Boolean = false) : Screen
 
     @Serializable
     data class StopBoard(val id: String, val full: Boolean = false) : Screen
@@ -58,6 +69,14 @@ sealed interface Screen {
     @Serializable
     /** A ticket that was bought. */
     data class Bought(val id: String) : Screen
+}
+
+/** What a search found: the routes between two places, for someone who is [here]. */
+class Found(val from: TravelPlace, val to: TravelPlace, private val here: LngLat, val lines: List<Line>) {
+    private val stops = lines.associate { it.id to from.boarding(it, here, to) }
+
+    /** Where to get on. */
+    fun boarding(line: Line) = stops[line.id]
 }
 
 /** What is open, and the choices kept between visits. */
@@ -80,6 +99,7 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
 
     private fun show(next: List<Screen>) {
         stack = next
+        if (paymentUrl == null && next.none { it is Screen.Ticket }) checkout.card.clear()
         ferryForm?.let { form -> if (next.none { it is Screen.Ticket && it.lineId == form.line.id }) closeFerryForm() }
         state["stack"] = Json.encodeToString(next)
     }
@@ -92,7 +112,7 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
 
     private fun tabOf(screen: Screen) = when (screen) {
         is Screen.Home -> screen.tab
-        is Screen.Ticket, is Screen.Found -> Tab.ROUTES
+        is Screen.Ticket -> Tab.ROUTES
         is Screen.Bought -> Tab.TICKETS
         is Screen.Route -> if (screen.full) Tab.ROUTES else Tab.MAP
         is Screen.StopBoard -> if (screen.full) Tab.ROUTES else Tab.MAP
@@ -120,9 +140,18 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
     var mode by mutableStateOf(Mode.valueOf(state["mode"] ?: Mode.BUSES.name))
         private set
 
+    /** Whether buses or ferries were open last, for coming back from taxis. */
+    var lastMode = Mode.valueOf(state["lastMode"] ?: Mode.BUSES.name)
+        private set
+
     fun choose(next: Mode) {
+        if (next != mode) clearFound()
         mode = next
         state["mode"] = next.name
+        if (next != Mode.TAXIS) {
+            lastMode = next
+            state["lastMode"] = next.name
+        }
     }
 
     /** Opens a page from outside: where it was left, or else from its start. */
@@ -135,12 +164,135 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
 
     var search by mutableStateOf("")
 
-    private val trips = mutableStateMapOf<Mode, Trip>()
+    /** True while the page is pulled down to show the map. */
+    var mapOpen by mutableStateOf(false)
+        internal set
 
-    /** What is searched for, apart for buses and ferries. */
-    var trip: Trip
-        get() = trips[mode] ?: Trip()
-        set(next) { trips[mode] = next }
+    /** True on the first page, where the bar that all services share is. */
+    val isAtRoot get() = paymentUrl == null && screen == Screen.Home() && !mapOpen
+
+    // --- The trip that is searched for -------------------------------------------------
+
+    private class Trip(val from: String? = null, val to: String? = null, val picked: Boolean = false)
+
+    /** Apart for buses and ferries. */
+    private val trips = mutableStateMapOf<Mode, Trip>()
+    private val trip get() = trips[mode] ?: Trip()
+
+    /** The IDs of the [TravelPlace]s it goes between. */
+    val from get() = trip.from
+    val to get() = trip.to
+    var round by mutableStateOf(false)
+    var count by mutableIntStateOf(1)
+
+    /** Null is today, whichever day that is by then. */
+    var date by mutableStateOf<LocalDate?>(null)
+
+    fun pick(from: String?, to: String?) {
+        val again = mapOpen && (found != null || noRoute)
+        trips[mode] = Trip(from, to, picked = true)
+        clearFound()
+        // With the map open the new trip shows on it right away.
+        if (again && from != null && to != null) wantsSearch = true
+    }
+
+    /** Starts with where the visitor is, unless they chose something themselves. */
+    fun suggest(networks: List<Network>, here: LngLat) {
+        val near = networks.near(here) ?: return
+        val kept = trip.takeIf { old -> networks.any { network -> network.places.any { it.id == old.from } } }
+        if (kept != null && (kept.picked || near.places.minByOrNull { it.distance(here) }?.id == kept.from)) return
+        near.suggest(here)?.let { (from, to) ->
+            trips[mode] = Trip(from.id, to.id)
+            clearFound()
+        }
+    }
+
+    /** Set when a search has to be made again. */
+    var wantsSearch by mutableStateOf(false)
+    var searching by mutableStateOf(false)
+        private set
+
+    /** The last search found nothing. */
+    var noRoute by mutableStateOf(false)
+        private set
+    var found by mutableStateOf<Found?>(null)
+        private set
+
+    /** The one of the found routes that is on the map. */
+    var shownLine by mutableStateOf<String?>(null)
+        private set
+
+    /** What each found route last said about its buses. */
+    val heard = mutableStateMapOf<String, LiveLine>()
+    private var looking: Job? = null
+
+    fun show(lineId: String) {
+        if (found?.lines?.any { it.id == lineId } == true) shownLine = lineId
+    }
+
+    private fun clearFound() {
+        looking?.cancel()
+        searching = false
+        wantsSearch = false
+        noRoute = false
+        found = null
+        shownLine = null
+        heard.clear()
+    }
+
+    /** Finds the routes between the two places: the one that comes first, and then the one that stops closest. */
+    fun search(networks: List<Network>, here: LngLat, now: Now, onFound: () -> Unit) {
+        clearFound()
+        val network = networks.find { network -> network.places.any { it.id == from } } ?: return
+        val start = network.places.find { it.id == from } ?: return
+        val end = network.places.find { it.id == to }
+        val lines = if (end == null) emptyList() else network.routes(start, end)
+        if (end == null || lines.isEmpty()) {
+            noRoute = true
+            return
+        }
+        searching = true
+        looking = viewModelScope.launch {
+            val live = coroutineScope {
+                lines.filter { it.service == Service.BUS }.map { line ->
+                    async {
+                        try {
+                            withTimeoutOrNull(LIVE_WAIT) { line.id to rtl.live(line.id) }
+                        } catch (_: TransportError) {
+                            // The timetable does without it.
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            heard.putAll(live)
+            val next = Found(start, end, here, lines)
+            val today = date?.let { it == now.date } ?: true
+            val ranked = lines.sortedWith(
+                compareBy(
+                    { if (today) comingTo(it, next.boarding(it)?.id, live[it.id], now).wait else 0 },
+                    { line -> next.boarding(line)?.let { metres(it.point, here) } ?: Double.MAX_VALUE },
+                ),
+            )
+            found = Found(start, end, here, ranked)
+            shownLine = ranked.first().id
+            searching = false
+            onFound()
+            // So that a ticket opens complete.
+            for (line in ranked) if (line.service != Service.ATOLL_FERRY) launch {
+                try {
+                    rtl.tickets(line.id)
+                } catch (_: TransportError) {
+                    // Its page asks again, and says what is wrong.
+                }
+            }
+        }
+    }
+
+    fun openTicket(line: Line) {
+        val trip = found ?: return open(Screen.Ticket(line.id))
+        open(Screen.Ticket(line.id, trip.from.name, trip.to.name, count, round))
+    }
 
     /** The area that is open in each list. Most bus routes are in Malé, so it starts open. */
     val openAreas = mutableStateMapOf<Mode, String?>(Mode.BUSES to CAPITAL)
@@ -177,6 +329,11 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
     var orderError by mutableStateOf<TransportError?>(null)
         private set
 
+    /** Where tickets were sent the last time. */
+    var email
+        get() = choices.email
+        set(next) { choices.email = next }
+
     val checkout = Checkout(state, services::bank) { buying?.let(services.wallet::paid) }
 
     /** The booking being paid. */
@@ -187,22 +344,23 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
     /** What the payment is for, which can sail on another route than the one that was opened. */
     val beingBought get() = buying?.let { id -> wallet.tickets.value.find { it.id == id } }
 
-    private fun pay(url: String, ticket: BoughtTicket) {
+    private fun pay(url: String, ticket: BoughtTicket, amount: Double? = null) {
         wallet.ordered(ticket)
         buying = ticket.id
-        checkout.open(url)
+        checkout.open(url, amount)
     }
 
     val paymentUrl get() = checkout.url
     val paid get() = checkout.paid
 
-    fun order(order: TicketOrder) {
+    /** Orders a ticket. With an [amount], the card that was typed pays it, if that is what the bank asks for. */
+    fun order(order: TicketOrder, amount: Double? = null) {
         if (ordering || paymentUrl != null) return
         ordering = true
         orderError = null
         viewModelScope.launch {
             try {
-                rtl.buy(order).let { pay(it.url, it.ticket) }
+                rtl.buy(order).let { pay(it.url, it.ticket, amount) }
             } catch (error: TransportError) {
                 orderError = error
             } finally {
@@ -219,12 +377,15 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
         closeFerryForm()
         return FerryForm(line, rules, trips).also { form ->
             // Starts with the trip that was searched for.
-            val found = this.trips[Mode.FERRIES]
-            val from = form.islands.find { it.id == found?.from }
-            val to = form.islands.find { it.id == found?.to }
-            if (from != null && to != null) {
+            val ticket = screen as? Screen.Ticket
+            val searched = this.trips[Mode.FERRIES]
+            val from = form.islands.find { it.id == searched?.from }
+            val to = form.islands.find { it.id == searched?.to }
+            if (ticket?.from?.isNotEmpty() == true && from != null && to != null) {
                 form.from = from
                 form.to = to
+                form.date = date
+                form.setCount(rules.types.first(), ticket.count.coerceAtMost(rules.maxPassengers))
             }
             ferryForm = form
         }
@@ -328,5 +489,8 @@ class RtlModel(application: Application, private val state: SavedStateHandle) : 
 
     companion object {
         const val CAPITAL = "Greater Male'"
+
+        /** How long a search waits for RTL to say where the buses are. */
+        private const val LIVE_WAIT = 5_000L
     }
 }

@@ -207,7 +207,7 @@ class BookingFlowTest {
             }
         }
 
-    private fun launch() {
+    private fun launch(whole: Boolean = false, day: Boolean = true) {
         ui.setContent {
             val scope = rememberCoroutineScope()
             booking = remember {
@@ -243,8 +243,9 @@ run {
                     java.io.File(ui.activity.filesDir, airportsFile),
                 )
             }
-            App(booking, shown)
+            if (whole) Home(booking) { androidx.lifecycle.ViewModelProvider(ui.activity)[me.yazak.niyami.rtl.RtlModel::class.java] } else App(booking, shown)
         }
+        if (day) ui.runOnIdle { booking.departPicked = true }
     }
 
     private fun waitFor(text: String) {
@@ -272,7 +273,7 @@ run {
 
     @Test
     fun tripAndPassengerControlsRespectReturnAndInfantLimits() {
-        launch()
+        launch(day = false)
         waitFor("Search Flights")
         // It is the only home screen, so nothing leads back from it.
         ui.onNodeWithContentDescription("Home").assertDoesNotExist()
@@ -290,11 +291,14 @@ run {
             assertEquals("MLE", booking.from)
             assertEquals("GAN", booking.to)
         }
-        val date = booking.date.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
-        ui.onNodeWithText(date).performClick()
-        ui.onNodeWithText("Depart").assertExists()
+        val date = booking.date.format(java.time.format.DateTimeFormatter.ofPattern("d-M-yy"))
+        // Nothing is searched for before a day is chosen.
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        ui.onNodeWithText(date).assertDoesNotExist()
         ui.onNodeWithText("Done").performClick()
-        ui.onNodeWithText("1 person").performClick()
+        ui.onNodeWithText(date).assertExists()
+        ui.runOnIdle { assertEquals("", booking.busy) }
+        ui.onNodeWithText("1 Person").performClick()
         ui.onNodeWithContentDescription("Remove Adults").assertIsNotEnabled()
         ui.onNodeWithContentDescription("Add Infants").performClick()
         ui.onNodeWithContentDescription("Add Infants").assertIsNotEnabled()
@@ -303,9 +307,11 @@ run {
         ui.onNodeWithContentDescription("Remove Adults").performClick()
         ui.onNodeWithContentDescription("Add Children").performClick()
         ui.onNodeWithText("Done").performClick()
-        ui.onNodeWithText("3 people").assertExists()
+        ui.onNodeWithText("3 People").assertExists()
         ui.onNodeWithText("One way").performClick()
         ui.onNodeWithText("Return").assertExists()
+        // The way back starts on the same day, and both show on one card.
+        ui.onAllNodesWithText(date).assertCountEquals(2)
         ui.onNodeWithText("Search Flights").performScrollTo().performClick()
         waitFor("Select Flight")
         ui.onNodeWithText("Economy").assertHasNoClickAction()
@@ -432,9 +438,10 @@ run {
 
     @Test
     fun savedPassengerEditAutofillAndDelete() {
-        launch()
+        launch(whole = true)
         waitFor("Search Flights")
-        ui.onNodeWithContentDescription("Options").performClick()
+        ui.onNodeWithContentDescription("Account").performClick()
+        ui.onNodeWithText("Clear cookies").assertExists()
         ui.onNodeWithText("Saved passengers").performClick()
         ui.onNodeWithText("Add passenger").performClick()
         ui.onNodeWithText("Save").assertIsNotEnabled()
@@ -454,6 +461,11 @@ run {
             ui.activity.noBackupFilesDir.resolve(profileFile).readText().contains("TEST1234")
         )
         ui.onNodeWithContentDescription("Back").performClick()
+        // Back to where they were opened from.
+        ui.onNodeWithText("Clear cookies").assertExists()
+        // The bar comes back once the keyboard is gone.
+        ui.waitUntil(5000) { ui.onAllNodesWithContentDescription("Home").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Home").performClick()
         ui.onNodeWithText("Search Flights").performClick()
         waitFor("Select Flight")
         ui.onNodeWithText("Economy").performClick()
@@ -557,7 +569,7 @@ run {
         assertFalse(booking.browser)
         assertEquals(listOf("/${bank.id}/paynow"), bank.steps)
         ui.onNodeWithContentDescription("Back").performClick()
-        waitFor("Book a flight")
+        waitFor("Search Flights")
     }
 
     @Test
@@ -616,7 +628,7 @@ run {
         waitFor("You're booked")
         ui.onNodeWithText("PAID01").assertExists()
         ui.onNodeWithText("Done").performClick()
-        waitFor("Book a flight")
+        waitFor("Search Flights")
         ui.onNodeWithContentDescription("Your tickets, 1").performScrollTo().performClick()
         ui.onNodeWithText("PAID01").performScrollTo().performClick()
         ui.onNodeWithText("Booking reference").assertExists()
@@ -632,5 +644,23 @@ run {
         assertTrue("PAID01" !in String(written, Charsets.ISO_8859_1))
         assertEquals(1, posts.count { it == "BookTripPlan" })
         assertEquals(6, posts.size)
+    }
+
+    @Test
+    fun theBarAtTheBottomIsOnFirstPagesOnly() {
+        launch(whole = true)
+        waitFor("Search Flights")
+        ui.onNodeWithContentDescription("Logs").performClick()
+        ui.onNodeWithText("Search Flights").assertDoesNotExist()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("Search Flights").performClick()
+        waitFor("Select Flight")
+        ui.onNodeWithContentDescription("Account").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Account").assertExists()
+        ui.onNodeWithText("Taxi").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Taxis aren't here yet").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Flights").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Search Flights").fetchSemanticsNodes().isNotEmpty() }
     }
 }

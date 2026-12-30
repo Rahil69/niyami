@@ -16,12 +16,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.*
@@ -36,16 +34,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import me.yazak.niyami.rtl.Mode
-import me.yazak.niyami.rtl.RtlApp
 import me.yazak.niyami.rtl.RtlModel
+import me.yazak.niyami.rtl.ServiceBar
+import me.yazak.niyami.rtl.ServiceTab
+import me.yazak.niyami.support.BOTTOM_BAR
 import me.yazak.niyami.support.MORPH_MILLIS
 import me.yazak.niyami.support.MorphPage
-import me.yazak.niyami.support.MorphRoot
-import me.yazak.niyami.support.NiyamiTheme
 import me.yazak.niyami.support.NiyamiTypography
-import me.yazak.niyami.support.Theme
-import me.yazak.niyami.support.morph
 
 val Ink = Color(0xff16161f)
 val Faint = Color(0xffb4b9c4)
@@ -80,39 +75,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = lightColorScheme(primary = Accent, onSurface = Ink, surface = Paper),
                 typography = NiyamiTypography,
-            ) {
-                var rtl by rememberSaveable { mutableStateOf(false) }
-                MorphRoot {
-                    // Buses and ferries cover flights, which stay composed because they hold the browser.
-                    Box(if (rtl) Modifier.clearAndSetSemantics {} else Modifier) {
-                        CompositionLocalProvider(LocalContentColor provides Ink) {
-                            App(b, shown = !rtl, openPage = {
-                                ViewModelProvider(this@MainActivity)[RtlModel::class.java].openPage(it)
-                                rtl = true
-                            })
-                        }
-                    }
-                    // They draw their own way in and out.
-                    AnimatedVisibility(rtl, enter = EnterTransition.None, exit = ExitTransition.None) {
-                        MorphPage {
-                            NiyamiTheme {
-                                // Keeps taps from reaching the flights behind.
-                                Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
-                                    CompositionLocalProvider(LocalContentColor provides Theme.ink) {
-                                        RtlApp(
-                                            onClose = { rtl = false },
-                                            onFlights = {
-                                                b.open()
-                                                rtl = false
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            ) { Home(b) { ViewModelProvider(this)[RtlModel::class.java] } }
         }
     }
 }
@@ -228,7 +191,7 @@ private fun SaveBrowser(b: Booking, shown: Boolean) {
 }
 
 @Composable
-internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {}) {
+internal fun App(b: Booking, shown: Boolean = true, openPage: (ServiceTab) -> Unit = {}) {
     // The app opens on the search, so going back from there leaves it.
     BackHandler(b.screen != Screen.Search || (b.busy.isNotEmpty() && !b.connecting)) { b.back() }
     LaunchedEffect(b) { if (b.airports.isEmpty()) b.open() }
@@ -267,12 +230,12 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
                 AnimatedVisibility(shown, enter = fadeIn(tween(MORPH_MILLIS / 2)), exit = fadeOut(tween(MORPH_MILLIS / 2))) {
                     MorphPage(b.screen == Screen.Search) {
                 Column(Modifier.fillMaxSize()) {
-                        Line {
-                            if (b.screen == Screen.Search || b.screen == Screen.Confirmed) Spacer(Modifier.width(48.dp))
+                        if (b.screen == Screen.Search) ServiceBar(ServiceTab.FLIGHTS, onSelect = openPage)
+                        else Line {
+                            if (b.screen == Screen.Confirmed) Spacer(Modifier.width(48.dp))
                             else IconButton(b::back) { Icon(Icons.Default.ChevronLeft, "Back") }
-                            Box(Modifier.morph("title")) { Title(b.screen.title, 17) }
-                            if (b.screen == Screen.Search) Options(b)
-                            else Spacer(Modifier.width(48.dp))
+                            Title(b.screen.title, 17)
+                            Spacer(Modifier.width(48.dp))
                         }
                     key(b.screen) {
                         Column(
@@ -283,17 +246,17 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
                             verticalArrangement =
                                 Arrangement.spacedBy(
                                     when (b.screen) {
-                                        Screen.Search -> 22.dp
+                                        Screen.Search -> 16.dp
                                         else -> 16.dp
                                     }
                                 ),
                         ) {
                             when (b.screen) {
-                                Screen.Search -> Search(b, openPage)
+                                Screen.Search -> Search(b)
                                 Screen.Results -> Results(b)
                                 else -> PassengerScreens(b)
                             }
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(if (b.screen == Screen.Search) BOTTOM_BAR else 20.dp))
                         }
                         BookingFooter(b)
                     }
@@ -357,28 +320,3 @@ private fun QuickCheck(cancel: () -> Unit) =
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
-
-@Composable
-private fun Options(b: Booking) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        IconButton({ menu = true }) { Icon(Icons.Default.MoreHoriz, "Options") }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(
-                { Text("Reconnect to Maldivian") },
-                {
-                    menu = false
-                    b.open(true)
-                },
-            )
-            DropdownMenuItem(
-                { Text("Saved passengers") },
-                {
-                    menu = false
-                    b.previous = Screen.Search
-                    b.screen = Screen.Saved
-                },
-            )
-        }
-    }
-}
