@@ -30,15 +30,48 @@ enum ServiceTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// App root. The Maldivian flight page stays mounted underneath (so its engine
-/// browser-check isn't re-run on every switch); picking another service covers
-/// it with that service's own page.
+/// The bottom-bar sections.
+enum NavTab: String, CaseIterable, Identifiable {
+    case home, logs, account
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .home: return "Home"
+        case .logs: return "Logs"
+        case .account: return "Account"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .home: return "house.fill"
+        case .logs: return "clock.arrow.circlepath"
+        case .account: return "person"
+        }
+    }
+}
+
+/// App root. The Home hub (flight / RTL / taxi) stays mounted so its engine
+/// browser-check isn't re-run; Logs and Account cover it when selected in the
+/// bottom bar.
 struct RootView: View {
     @State private var service: ServiceTab = .flights
+    @State private var tab: NavTab = .home
+    @State private var flightVM = BookingViewModel(session: BookingSession(driver: WebViewDriver()))
 
     var body: some View {
         ZStack {
-            MaldivianFlightsView(service: $service)
+            home
+            if tab == .logs { LogsView().transition(.opacity) }
+            if tab == .account { AccountView(vm: flightVM).transition(.opacity) }
+        }
+        .overlay(alignment: .bottom) { BottomNavBar(selection: $tab) }
+        .tint(Theme.accent)
+        .preferredColorScheme(.light)
+    }
+
+    private var home: some View {
+        ZStack {
+            MaldivianFlightsView(vm: flightVM, service: $service)
 
             switch service {
             case .flights:
@@ -49,9 +82,6 @@ struct RootView: View {
                 TaxiView(service: $service).transition(.opacity)
             }
         }
-        .overlay(alignment: .bottom) { BottomNavBar() }
-        .tint(Theme.accent)
-        .preferredColorScheme(.light)
     }
 }
 
@@ -84,67 +114,23 @@ struct ServiceTabBar: View {
     }
 }
 
-// MARK: - Niyami header (FLYORA-style wordmark)
-
-/// A round header button (menu / bell / …).
-struct HeaderCircle: View {
-    let system: String
-    var body: some View {
-        Circle().fill(Theme.surface)
-            .frame(width: 42, height: 42)
-            .overlay(Image(systemName: system).font(.app(16, .semibold)).foregroundStyle(Theme.ink))
-            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
-    }
-}
-
-/// The app header: the logo on the left and an optional trailing button (the
-/// flight page's menu). A real logo replaces the placeholder mark later.
-struct NiyamiHeader<Trailing: View>: View {
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(LinearGradient(colors: [Theme.accentSoft1, Theme.accent],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 32, height: 32)
-                .overlay(Image(systemName: "paperplane.fill").font(.app(14, .bold)).foregroundStyle(.white))
-            Spacer()
-            trailing
-        }
-        .padding(.horizontal, Theme.Metric.gutter)
-        .padding(.top, 10)
-        .frame(height: 50, alignment: .bottom)
-    }
-}
-
-extension NiyamiHeader where Trailing == EmptyView {
-    init() { self.init { EmptyView() } }
-}
-
 // MARK: - Bottom nav bar (FLYORA-style)
 
-/// Floating bottom bar: the selected item is a dark pill with its label; the
-/// rest are round icon buttons. Visual for now.
+/// Floating bottom bar: the selected section is a dark pill with its label; the
+/// rest are round icon buttons.
 struct BottomNavBar: View {
-    @State private var selected = 0
-
-    private let items: [(icon: String, label: String)] = [
-        ("house.fill", "Home"),                 // the flight / RTL / taxi hub
-        ("clock.arrow.circlepath", "Logs"),     // history of ticket attempts
-        ("person", "Account"),                  // user data
-    ]
+    @Binding var selection: NavTab
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(items.indices, id: \.self) { i in
+            ForEach(NavTab.allCases) { tab in
                 Button {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selected = i }
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selection = tab }
                 } label: {
-                    item(i, active: i == selected)
+                    item(tab, active: tab == selection)
                 }
                 .buttonStyle(.plain)
-                if i < items.count - 1 { Spacer(minLength: 0) }
+                if tab != NavTab.allCases.last { Spacer(minLength: 0) }
             }
         }
         .padding(.horizontal, Theme.Metric.gutter)
@@ -157,19 +143,79 @@ struct BottomNavBar: View {
     }
 
     @ViewBuilder
-    private func item(_ i: Int, active: Bool) -> some View {
+    private func item(_ tab: NavTab, active: Bool) -> some View {
         if active {
             HStack(spacing: 8) {
-                Image(systemName: items[i].icon).font(.app(15, .semibold))
-                Text(items[i].label).font(.app(15, .semibold))
+                Image(systemName: tab.icon).font(.app(15, .semibold))
+                Text(tab.title).font(.app(15, .semibold))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 20).frame(height: 52)
             .background(Capsule().fill(Theme.ink))
         } else {
-            Image(systemName: items[i].icon).font(.app(18, .regular)).foregroundStyle(Theme.inkDim)
+            Image(systemName: tab.icon).font(.app(18, .regular)).foregroundStyle(Theme.inkDim)
                 .frame(width: 48, height: 48)
                 .background(Circle().fill(Theme.surfaceHi))
+        }
+    }
+}
+
+// MARK: - Logs & Account (placeholders; Account holds the browser reset)
+
+struct LogsView: View {
+    var body: some View {
+        ZStack {
+            SeaBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Logs").font(.niyamiDisplay).foregroundStyle(Theme.ink)
+                    VStack(spacing: 10) {
+                        Image(systemName: "clock.arrow.circlepath").font(.app(28)).foregroundStyle(Theme.inkFaint)
+                        Text("No attempts yet").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
+                        Text("Every ticket you try to book — flights and RTL — will show up here.")
+                            .font(.niyamiCaption).foregroundStyle(Theme.inkFaint).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 44)
+                    .background(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.surface))
+                }
+                .padding(.horizontal, Theme.Metric.gutter).padding(.top, 16).padding(.bottom, 104)
+            }
+        }
+    }
+}
+
+struct AccountView: View {
+    @Bindable var vm: BookingViewModel
+    @State private var clearing = false
+
+    var body: some View {
+        ZStack {
+            SeaBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Account").font(.niyamiDisplay).foregroundStyle(Theme.ink)
+                    Text("Your profile and saved details will live here.")
+                        .font(.niyamiBody).foregroundStyle(Theme.inkDim)
+
+                    Button { Task { clearing = true; await vm.resetBrowser(); clearing = false } } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "trash").font(.app(18, .light)).foregroundStyle(Theme.inkDim)
+                                .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Clear cookies").font(.app(16, .semibold)).foregroundStyle(Theme.ink)
+                                Text("Resets the booking browser if it gets stuck.")
+                                    .font(.niyamiCaption).foregroundStyle(Theme.inkDim)
+                            }
+                            Spacer()
+                            if clearing { ProgressView().tint(Theme.accent) }
+                            else { Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.inkFaint) }
+                        }
+                        .padding(16).cardStyle()
+                    }
+                    .buttonStyle(.plain).disabled(clearing)
+                }
+                .padding(.horizontal, Theme.Metric.gutter).padding(.top, 16).padding(.bottom, 104)
+            }
         }
     }
 }

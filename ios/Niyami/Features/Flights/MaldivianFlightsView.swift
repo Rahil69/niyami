@@ -11,8 +11,8 @@ import SwiftUI
 /// `BookingViewModel`) and runs the search → pay flow. Presented full-screen
 /// from the hub so each service stays a self-contained module.
 struct MaldivianFlightsView: View {
+    @Bindable var vm: BookingViewModel
     @Binding var service: ServiceTab
-    @State private var vm = BookingViewModel(session: BookingSession(driver: WebViewDriver()))
 
     var body: some View {
         ZStack {

@@ -30,9 +30,9 @@ struct RtlHubView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
-                NiyamiHeader()
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
+                    .padding(.top, 8)
                 RtlModePicker(mode: $mode)
                     .padding(.horizontal, Theme.Metric.gutter)
                 if mode == .bus { BusLanding() } else { FerryLanding() }
