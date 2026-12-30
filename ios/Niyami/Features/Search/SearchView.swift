@@ -154,9 +154,11 @@ struct SearchView: View {
     private var optionTiles: some View {
         HStack(spacing: 12) {
             Button {
-                vm.tripType = vm.tripType == .round ? .oneWay : .round
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
+                    vm.tripType = vm.tripType == .round ? .oneWay : .round
+                }
             } label: {
-                tile(icon: "arrow.left.arrow.right", value: vm.tripType == .round ? "Return" : "One way")
+                tripTile
             }.buttonStyle(.plain)
             Button { sheet = .passengers } label: {
                 tile(icon: "person.2", value: "\(vm.passengers.total) People")
@@ -165,6 +167,33 @@ struct SearchView: View {
                 tile(icon: "calendar", value: Self.dateFmt.string(from: vm.departDate))
             }.buttonStyle(.plain)
         }
+    }
+
+    /// The trip-type toggle: the arrows rotate, and the label slides — the old
+    /// word drops away while the new one comes in from the other side.
+    private var tripTile: some View {
+        let isReturn = vm.tripType == .round
+        return VStack(spacing: 10) {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.app(19, .light))
+                .foregroundStyle(Theme.inkDim)
+                .rotationEffect(.degrees(isReturn ? 180 : 0))
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Theme.surfaceHi))
+            ZStack {
+                Text(isReturn ? "Return" : "One way")
+                    .font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    .id(isReturn)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .top).combined(with: .opacity),
+                        removal: .move(edge: .bottom).combined(with: .opacity)))
+            }
+            .frame(height: 18)
+            .clipped()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
     }
 
     private func tile(icon: String, value: String) -> some View {
