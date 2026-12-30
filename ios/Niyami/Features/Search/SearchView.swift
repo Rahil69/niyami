@@ -162,7 +162,7 @@ struct SearchView: View {
                     tripTile
                 }.buttonStyle(.plain)
                 Button { sheet = .passengers } label: {
-                    tile(icon: "person.2", value: "\(vm.passengers.total) People")
+                    tile(icon: "person.2", value: "\(vm.passengers.total) \(vm.passengers.total == 1 ? "Person" : "People")")
                 }.buttonStyle(.plain)
                 Button { sheet = .date } label: {
                     tile(icon: "calendar",
