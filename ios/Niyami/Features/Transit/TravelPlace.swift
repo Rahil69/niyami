@@ -94,7 +94,7 @@ struct Island {
     private static let addu = [
         Island(code: "GAN", name: "Gan") { $0.lng > 73.1435 && $0.lng < 73.18 },
         Island(code: "FEY", name: "Feydhoo") { $0.lng > 73.1325 && $0.lng < 73.18 },
-        Island(code: "MFE", name: "Maradhoo-Feydhoo") { $0.lng > 73.1240 && $0.lng < 73.18 },
+        Island(code: "MFE", name: "M-Feydhoo") { $0.lng > 73.1240 && $0.lng < 73.18 },
         Island(code: "MAR", name: "Maradhoo") { $0.lng > 73.1000 && $0.lng < 73.18 },
         Island(code: "HIT", name: "Hithadhoo") { $0.lng <= 73.1000 },
     ]
@@ -107,15 +107,16 @@ struct Island {
         Island(code: "FON", name: "Fonadhoo") { $0.lat <= 1.850 },
     ]
 
-    /// "S.Maradhoofeydhoo" and "Maradhoo-Feydhoo" are the same place.
+    /// "S.Maradhoofeydhoo" and "M-Feydhoo" are the same place.
     static func key(_ name: String) -> String {
         var s = name
         if let dot = s.firstIndex(of: "."), s.distance(from: s.startIndex, to: dot) <= 2 {
             s = String(s[s.index(after: dot)...])
         }
         if let bracket = s.firstIndex(of: "(") { s = String(s[..<bracket]) }
-        return s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        let key = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .filter(\.isLetter).lowercased()
+        return key == "mfeydhoo" ? "maradhoofeydhoo" : key
     }
 }
 

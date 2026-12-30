@@ -24,39 +24,53 @@ final class RtlStore {
     private(set) var ferryPhase: Phase = .idle
     @ObservationIgnored private var ticketsByLine: [String: Tickets] = [:]
 
-    init(transport: RtlTransport = RtlClient()) { self.transport = transport }
+    private let busCache = LineCache(name: "buses")
+    private let ferryCache = LineCache(name: "ferries")
+    @ObservationIgnored private var refreshedAt: Date?
+
+    init(transport: RtlTransport = RtlClient()) {
+        self.transport = transport
+        // Last time's routes stand in until this time's arrive.
+        lines = busCache.read()
+        ferries = ferryCache.read()
+        if !lines.isEmpty { phase = .loaded }
+        if !ferries.isEmpty { ferryPhase = .loaded }
+    }
 
     var busLines: [TransitLine] { lines.filter { $0.service == .bus } }
 
-    func loadIfNeeded() async {
-        if phase == .loaded || phase == .loading { return }
-        await load()
+    /// Called at launch and whenever RTL is opened, so timetables don't go stale.
+    func refresh() async {
+        if let refreshedAt, refreshedAt.timeIntervalSinceNow > -600 { return }
+        refreshedAt = .now
+        async let buses: Void = load()
+        async let ferries: Void = loadFerries()
+        _ = await (buses, ferries)
+        if phase != .loaded || ferryPhase != .loaded { refreshedAt = nil }
     }
 
+    /// Routes already there stay up while new ones load, and if they can't.
     func load() async {
-        phase = .loading
+        if lines.isEmpty { phase = .loading }
         do {
             lines = try await transport.busLines()
             phase = .loaded
+            busCache.write(lines)
         } catch {
-            let message = (error as? TransportError)?.errorDescription ?? "Couldn't load RTL routes."
-            phase = .failed(message)
+            guard lines.isEmpty else { return }
+            phase = .failed((error as? TransportError)?.errorDescription ?? "Couldn't load RTL routes.")
         }
     }
 
-    func loadFerriesIfNeeded() async {
-        if ferryPhase == .loaded || ferryPhase == .loading { return }
-        await loadFerries()
-    }
-
     func loadFerries() async {
-        ferryPhase = .loading
+        if ferries.isEmpty { ferryPhase = .loading }
         do {
             ferries = try await transport.ferryLines()
             ferryPhase = .loaded
+            ferryCache.write(ferries)
         } catch {
-            let message = (error as? TransportError)?.errorDescription ?? "Couldn't load RTL ferries."
-            ferryPhase = .failed(message)
+            guard ferries.isEmpty else { return }
+            ferryPhase = .failed((error as? TransportError)?.errorDescription ?? "Couldn't load RTL ferries.")
         }
     }
 

@@ -39,7 +39,7 @@ OpenMapTiles/OSM **vector** style — keyless, smooth, custom-styleable
 string in the build settings).
 
 From / To are **islands** wherever the routes near you link more than one: Gan,
-Feydhoo, Maradhoo-Feydhoo, Maradhoo and Hithadhoo in Addu; Malé, Hulhulé and
+Feydhoo, M-Feydhoo, Maradhoo and Hithadhoo in Addu; Malé, Hulhulé and
 Hulhumalé in Greater Malé, with Hulhumalé's two phases apart because different
 routes serve them at different fares. Where buses never leave the island (Fuvahmulah,
 Villimalé, …) they are stops. `TravelPlaces` grows the list from the route nearest
@@ -48,6 +48,11 @@ doesn't say which island a stop is on, so `Island` holds the boundaries; its nam
 must keep matching RTL's `islandList` labels, which is how a search finds its fare.
 Single stops get codes from `StopCodes`. All codes are display-only: never send
 them to RTL. Ferries count as running near you within 15 km of a terminal.
+
+Routes load at launch, with last time's (`LineCache`, no departures) standing in
+until they arrive, and RTL stays mounted once opened, so the page is never empty.
+Location is only asked for when RTL is opened. The map isn't drawn while the card
+covers it (`BehindCard`); otherwise it shows through as the page fades.
 
 A search lists its routes as a row of `FoundRouteCard`s above the pull-down card;
 swiping to one shows it on the map. They're ordered by the next departure from the

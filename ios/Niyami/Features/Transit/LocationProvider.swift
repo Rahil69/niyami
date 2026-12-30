@@ -25,6 +25,18 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
     }
 
+    /// Permission is given, so a location is on its way if there isn't one yet.
+    var isAllowed: Bool {
+        manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+    }
+
+    /// Begin updates only if that needs no question asked.
+    func startIfAllowed() {
+        guard isAllowed else { return }
+        coordinate = coordinate ?? manager.location?.coordinate
+        start()
+    }
+
     /// Ask for permission (first time) and begin updates.
     func start() {
         switch manager.authorizationStatus {
