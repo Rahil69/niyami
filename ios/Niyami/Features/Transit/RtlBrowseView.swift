@@ -31,14 +31,16 @@ let maleCity = CLLocationCoordinate2D(latitude: 4.1755, longitude: 73.5093)
 struct RtlHubView: View {
     @Binding var service: ServiceTab
     @Binding var mapOpen: Bool
+    /// On screen, rather than kept ready behind another service.
+    let isActive: Bool
     @State private var picked: RtlMode = .bus
     @State private var store = RtlStore.shared
     @State private var location = LocationProvider.shared
 
-    /// Without permission everything falls back to Greater Malé, which has them.
+    /// Without a location everything falls back to Greater Malé, which has them.
     private var hasFerries: Bool {
         if let here = location.coordinate { return store.hasFerries(near: here) }
-        return location.denied && !store.ferries.isEmpty
+        return !store.ferries.isEmpty
     }
 
     var body: some View {
@@ -53,11 +55,10 @@ struct RtlHubView: View {
                     }
                 }
         }
-        .task {
+        .task(id: isActive) {
+            guard isActive else { return }
             location.start()
-            async let buses: Void = store.loadIfNeeded()
-            async let ferries: Void = store.loadFerriesIfNeeded()
-            _ = await (buses, ferries)
+            await store.refresh()
         }
     }
 }
@@ -145,15 +146,21 @@ private struct RtlLanding: View {
     /// The bottom bar floats over the last stretch of the card.
     private static let bottomBar: CGFloat = 138
     /// Pulled down, the card still shows From / To, and the switch if there is one.
-    private var peek: CGFloat { hasFerries ? 220 : 168 }
+    private var peek: CGFloat { (hasFerries ? 220 : 168) + (showsNames ? 26 : 0) }
+    /// Islands are named under their code; single stops are just the code.
+    private var showsNames: Bool { places.contains { $0.island != nil } }
 
     var body: some View {
         ZStack(alignment: .top) {
-            mapView.ignoresSafeArea()
-            foundRoutes
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, peek + 14)
-                .ignoresSafeArea(edges: .bottom)
+            BehindCard(progress: progress) {
+                ZStack {
+                    mapView.ignoresSafeArea()
+                    foundRoutes
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, peek + 14)
+                        .ignoresSafeArea(edges: .bottom)
+                }
+            }
             VStack(spacing: 0) {
                 ServiceTabBar(selection: $service, overMap: true)
                     .padding(.horizontal, Theme.Metric.gutter)
@@ -165,7 +172,9 @@ private struct RtlLanding: View {
         }
         .sheet(item: $sheet) { sheetContent($0) }
         .sheet(item: $selectedTicket) { TicketSheet(ticket: $0) }
-        .task(id: suggestionKey) { await suggestStops() }
+        // Before the first frame, so the page never shows up empty.
+        .onChange(of: suggestionKey, initial: true) { updatePlaces() }
+        .task(id: suggestionKey) { await waitForLocation() }
         .task(id: searched?.id) { await loadSearched() }
         .task(id: mapOpen ? searched?.id : nil) { await followBuses() }
         .onChange(of: [from?.id, to?.id]) { tripChanged() }
@@ -207,8 +216,8 @@ private struct RtlLanding: View {
 
     private var routeCard: some View {
         RouteCard(
-            from: .init(label: "From", code: from?.code ?? "", name: from?.name ?? "", showsName: false),
-            to: .init(label: "To", code: to?.code ?? "", name: to?.name ?? "", showsName: false),
+            from: .init(label: "From", code: from?.code ?? "", name: from?.name ?? "", showsName: showsNames),
+            to: .init(label: "To", code: to?.code ?? "", name: to?.name ?? "", showsName: showsNames),
             onFrom: { sheet = .from },
             onTo: { sheet = .to },
             onSwap: { let f = from; from = to; to = f; stopsPicked = true }
@@ -224,8 +233,7 @@ private struct RtlLanding: View {
         return [mode.rawValue, "\(store.lines(mode).count)", here, location.denied ? "denied" : ""]
     }
 
-    /// Start from the place you're in, to a random one you can reach from it.
-    private func suggestStops() async {
+    private func updatePlaces() {
         places = store.places(mode, near: userCoord)
         // Another service or another area: what was picked no longer applies.
         let isStale = { (p: TravelPlace?) in p.map { !places.contains($0) } ?? false }
@@ -233,14 +241,22 @@ private struct RtlLanding: View {
             from = nil; to = nil; stopsPicked = false
             clearSearch()
         }
-        let key = [mode.rawValue, userCoord == nil ? "" : "located"] + places.map(\.id)
-        guard !stopsPicked, !places.isEmpty, suggestedFor != key else { return }
+        // A location is moments away; Malé would only be swapped out again.
+        if userCoord == nil, location.isAllowed { return }
+        suggestStops()
+    }
 
-        // Give the first location fix a moment before settling for Malé.
-        if userCoord == nil, !location.denied {
-            try? await Task.sleep(for: .seconds(4))
-        }
-        guard !Task.isCancelled, !stopsPicked, searched == nil,
+    /// Settles for Malé if the location doesn't come.
+    private func waitForLocation() async {
+        guard userCoord == nil, location.isAllowed else { return }
+        try? await Task.sleep(for: .seconds(3))
+        if !Task.isCancelled { suggestStops() }
+    }
+
+    /// Start from the place you're in, to a random one you can reach from it.
+    private func suggestStops() {
+        let key = [mode.rawValue, userCoord == nil ? "" : "located"] + places.map(\.id)
+        guard !stopsPicked, !places.isEmpty, suggestedFor != key, searched == nil,
               let trip = store.suggestedTrip(mode, among: places, near: userCoord) else { return }
         from = trip.from
         to = trip.to
@@ -508,6 +524,17 @@ private struct RtlLanding: View {
         f.dateFormat = "HH:mm"
         return f
     }()
+}
+
+/// What the card covers. Not drawn at all while it's covered, so it can't show
+/// through when the page fades in or out.
+private struct BehindCard<Content: View>: View {
+    let progress: MapCardProgress
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content.opacity(progress.value > 0.001 ? 1 : 0)
+    }
 }
 
 /// The canvas behind the service bar, fading out as the map is uncovered.

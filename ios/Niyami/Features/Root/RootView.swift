@@ -58,6 +58,8 @@ struct RootView: View {
     @State private var tab: NavTab = .home
     /// RTL's map is uncovered; the bottom bar gets out of its way.
     @State private var mapOpen = false
+    /// RTL stays up once opened, so going back to it finds it as it was.
+    @State private var rtlOpened = false
     @State private var flightVM = BookingViewModel(session: BookingSession(driver: WebViewDriver()))
 
     var body: some View {
@@ -74,6 +76,11 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: mapOpen)
         .onChange(of: service) { mapOpen = false }
+        .task {
+            // Ready before RTL is opened.
+            LocationProvider.shared.startIfAllowed()
+            await RtlStore.shared.refresh()
+        }
         .tint(Theme.accent)
         .preferredColorScheme(.light)
     }
@@ -82,12 +89,15 @@ struct RootView: View {
         ZStack {
             MaldivianFlightsView(vm: flightVM, service: $service)
 
-            switch service {
-            case .flights:
-                EmptyView()
-            case .rtl:
-                RtlHubView(service: $service, mapOpen: $mapOpen).transition(.opacity)
-            case .taxi:
+            if service == .rtl || rtlOpened {
+                RtlHubView(service: $service, mapOpen: $mapOpen, isActive: service == .rtl)
+                    .opacity(service == .rtl ? 1 : 0)
+                    .allowsHitTesting(service == .rtl)
+                    .accessibilityHidden(service != .rtl)
+                    .transition(.opacity)
+                    .onAppear { rtlOpened = true }
+            }
+            if service == .taxi {
                 TaxiView(service: $service).transition(.opacity)
             }
         }
@@ -127,7 +137,7 @@ struct ServiceTabBar: View {
 
 // MARK: - Bottom nav bar
 
-/// A compact floating pill. The selected tab expands into an accent pill with
+/// A compact floating pill. The selected tab expands into a black pill with
 /// its label; the others stay as quiet icons. No shadow — just a hairline.
 struct BottomNavBar: View {
     @Binding var selection: NavTab
@@ -149,7 +159,7 @@ struct BottomNavBar: View {
                     .foregroundStyle(active ? .white : Theme.inkDim)
                     .padding(.horizontal, active ? 20 : 15)
                     .frame(height: 50)
-                    .background(Capsule().fill(active ? Theme.accent : .clear))
+                    .background(Capsule().fill(active ? Theme.ink : .clear))
                 }
                 .buttonStyle(.plain)
             }
