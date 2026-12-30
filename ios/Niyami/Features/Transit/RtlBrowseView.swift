@@ -135,7 +135,7 @@ private struct BusLanding: View {
             }
             .padding(.horizontal, Theme.Metric.gutter)
             .padding(.top, 4)
-            .padding(.bottom, 28)
+            .padding(.bottom, 104)
         }
         .task { await bootstrap() }
     }
@@ -284,7 +284,7 @@ private struct FerryLanding: View {
                 searchField
                 content
             }
-            .padding(.horizontal, Theme.Metric.gutter).padding(.top, 4).padding(.bottom, 28)
+            .padding(.horizontal, Theme.Metric.gutter).padding(.top, 4).padding(.bottom, 104)
         }
         .task { location.start(); await store.loadFerriesIfNeeded() }
     }

@@ -49,6 +49,7 @@ struct RootView: View {
                 TaxiView(service: $service).transition(.opacity)
             }
         }
+        .overlay(alignment: .bottom) { BottomNavBar() }
         .tint(Theme.accent)
         .preferredColorScheme(.light)
     }
@@ -96,30 +97,79 @@ struct HeaderCircle: View {
     }
 }
 
-/// The app header: just the centred logo + "niyami" wordmark, with an optional
-/// trailing button (the flight page's menu). A real logo goes left of the
-/// wordmark later.
+/// The app header: the logo on the left and an optional trailing button (the
+/// flight page's menu). A real logo replaces the placeholder mark later.
 struct NiyamiHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 9) {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(LinearGradient(colors: [Theme.accentSoft1, Theme.accent],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 30, height: 30)
-                    .overlay(Image(systemName: "paperplane.fill").font(.app(13, .bold)).foregroundStyle(.white))
-                Text("niyami").font(.niyamiWordmark).foregroundStyle(Theme.ink)
-            }
-            HStack { Spacer(); trailing }
+        HStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(LinearGradient(colors: [Theme.accentSoft1, Theme.accent],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 32, height: 32)
+                .overlay(Image(systemName: "paperplane.fill").font(.app(14, .bold)).foregroundStyle(.white))
+            Spacer()
+            trailing
         }
         .padding(.horizontal, Theme.Metric.gutter)
         .padding(.top, 10)
-        .frame(height: 58, alignment: .bottom)
+        .frame(height: 50, alignment: .bottom)
     }
 }
 
 extension NiyamiHeader where Trailing == EmptyView {
     init() { self.init { EmptyView() } }
+}
+
+// MARK: - Bottom nav bar (FLYORA-style)
+
+/// Floating bottom bar: the selected item is a dark pill with its label; the
+/// rest are round icon buttons. Visual for now.
+struct BottomNavBar: View {
+    @State private var selected = 0
+
+    private let items: [(icon: String, label: String)] = [
+        ("house.fill", "Home"),                 // the flight / RTL / taxi hub
+        ("clock.arrow.circlepath", "Logs"),     // history of ticket attempts
+        ("person", "Account"),                  // user data
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items.indices, id: \.self) { i in
+                Button {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selected = i }
+                } label: {
+                    item(i, active: i == selected)
+                }
+                .buttonStyle(.plain)
+                if i < items.count - 1 { Spacer(minLength: 0) }
+            }
+        }
+        .padding(.horizontal, Theme.Metric.gutter)
+        .padding(.top, 12)
+        .background(
+            LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas, Theme.canvas],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+        )
+    }
+
+    @ViewBuilder
+    private func item(_ i: Int, active: Bool) -> some View {
+        if active {
+            HStack(spacing: 8) {
+                Image(systemName: items[i].icon).font(.app(15, .semibold))
+                Text(items[i].label).font(.app(15, .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20).frame(height: 52)
+            .background(Capsule().fill(Theme.ink))
+        } else {
+            Image(systemName: items[i].icon).font(.app(18, .regular)).foregroundStyle(Theme.inkDim)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(Theme.surfaceHi))
+        }
+    }
 }
