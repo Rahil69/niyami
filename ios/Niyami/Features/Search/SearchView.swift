@@ -273,8 +273,8 @@ struct SearchView: View {
         case .origin: AirportSheet(title: "From", options: vm.origins) { vm.originCode = $0; sheet = nil }
         case .destination: AirportSheet(title: "To", options: vm.destinations) { vm.destinationCode = $0; sheet = nil }
         case .passengers: PassengersSheet(passengers: $vm.passengers, nationality: $vm.nationality) { sheet = nil }
-        case .date: DateSheet(date: $vm.departDate) { vm.departPicked = true; sheet = nil }
-        case .returnDate: DateSheet(date: $vm.returnDate) { vm.returnPicked = true; sheet = nil }
+        case .date: DateSheet(date: $vm.departDate, title: "Departure") { vm.departPicked = true; sheet = nil }
+        case .returnDate: DateSheet(date: $vm.returnDate, title: "Return") { vm.returnPicked = true; sheet = nil }
         }
     }
 
@@ -514,15 +514,15 @@ private struct PassengersSheet: View {
 
 private struct DateSheet: View {
     @Binding var date: Date
+    var title: String = "Date"
     let done: () -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            DatePicker("Depart", selection: $date, in: Date()..., displayedComponents: .date)
+            DatePicker(title, selection: $date, in: Date()..., displayedComponents: .date)
                 .datePickerStyle(.graphical).padding()
-                .navigationTitle("Depart").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { done() } } }
         }
         .presentationDetents([.medium])
     }
