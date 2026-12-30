@@ -56,6 +56,8 @@ enum NavTab: String, CaseIterable, Identifiable {
 struct RootView: View {
     @State private var service: ServiceTab = .flights
     @State private var tab: NavTab = .home
+    /// RTL's map is uncovered; the bottom bar gets out of its way.
+    @State private var mapOpen = false
     @State private var flightVM = BookingViewModel(session: BookingSession(driver: WebViewDriver()))
 
     var body: some View {
@@ -64,7 +66,14 @@ struct RootView: View {
             if tab == .logs { LogsView().transition(.opacity) }
             if tab == .account { AccountView(vm: flightVM).transition(.opacity) }
         }
-        .overlay(alignment: .bottom) { BottomNavBar(selection: $tab) }
+        .overlay(alignment: .bottom) {
+            if !mapOpen {
+                BottomNavBar(selection: $tab)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: mapOpen)
+        .onChange(of: service) { mapOpen = false }
         .tint(Theme.accent)
         .preferredColorScheme(.light)
     }
@@ -77,7 +86,7 @@ struct RootView: View {
             case .flights:
                 EmptyView()
             case .rtl:
-                RtlHubView(service: $service).transition(.opacity)
+                RtlHubView(service: $service, mapOpen: $mapOpen).transition(.opacity)
             case .taxi:
                 TaxiView(service: $service).transition(.opacity)
             }
@@ -88,6 +97,8 @@ struct RootView: View {
 /// The persistent top bar shown on every service page.
 struct ServiceTabBar: View {
     @Binding var selection: ServiceTab
+    /// Fills in the unselected tabs so they stay readable on top of a map.
+    var overMap = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -104,7 +115,7 @@ struct ServiceTabBar: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 17)
                     .background(
-                        Capsule().fill(active ? Theme.surface : .clear)
+                        Capsule().fill(active ? Theme.surface : overMap ? Theme.canvas : .clear)
                             .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1.5))
                     )
                 }

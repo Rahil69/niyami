@@ -220,14 +220,14 @@ enum RtlReply {
 
     static func stops(of lines: [TransitLine]) -> [Stop] {
         var order: [String] = []
-        var byId: [String: (stop: LineStop, lineIds: [String])] = [:]
+        var byId: [String: (stop: LineStop, line: TransitLine, lineIds: [String])] = [:]
         for line in lines {
             for s in line.stops {
                 if var e = byId[s.id] {
                     if !e.lineIds.contains(line.id) { e.lineIds.append(line.id) }
                     byId[s.id] = e
                 } else {
-                    byId[s.id] = (s, [line.id])
+                    byId[s.id] = (s, line, [line.id])
                     order.append(s.id)
                 }
             }
@@ -235,7 +235,7 @@ enum RtlReply {
         return order.compactMap { id in
             guard let e = byId[id] else { return nil }
             return Stop(id: e.stop.id, name: e.stop.name, point: e.stop.point,
-                        service: .bus, area: "", lineIds: e.lineIds)
+                        service: e.line.service, area: e.line.area, lineIds: e.lineIds)
         }
     }
 }
