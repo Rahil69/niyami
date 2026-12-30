@@ -64,7 +64,7 @@ struct SearchView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     routeCard
-                    optionTiles
+                    optionTiles.padding(.top, -8)
                     searchButton
                     wallet
                 }
@@ -135,7 +135,7 @@ struct SearchView: View {
                 letterTiles(code)
                 let city = cityName(code)
                 if !city.isEmpty {
-                    Text(city).font(.app(13, .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
+                    Text(city).font(.app(14, .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
                 }
             }
         }
@@ -180,23 +180,20 @@ struct SearchView: View {
                 Button { sheet = .passengers } label: {
                     tile(icon: "person.2", value: "\(vm.passengers.total) \(vm.passengers.total == 1 ? "Person" : "People")")
                 }.buttonStyle(.plain)
-                Button { sheet = .date } label: {
-                    tile(icon: "calendar",
-                         value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Departure")
-                }.buttonStyle(.plain)
-            }
-            if vm.tripType == .round {
-                HStack(spacing: 12) {
-                    Color.clear.frame(maxWidth: .infinity)
-                    Color.clear.frame(maxWidth: .infinity)
-                    Button { sheet = .returnDate } label: {
+                // One-way shows the single date here; a return trip moves both
+                // dates into the wide card below.
+                if vm.tripType == .oneWay {
+                    Button { sheet = .date } label: {
                         tile(icon: "calendar",
-                             value: vm.returnPicked ? Self.dateFmt.string(from: vm.returnDate) : "Return")
+                             value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Departure")
                     }
                     .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if vm.tripType == .round {
+                dualDateCard
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: vm.tripType)
@@ -227,6 +224,30 @@ struct SearchView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 20)
         .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
+    }
+
+    /// Return trip: both dates in one full-width card, same shape as the tiles.
+    private var dualDateCard: some View {
+        HStack(spacing: 0) {
+            dateHalf(value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Departure") { sheet = .date }
+            Rectangle().fill(Theme.line).frame(width: 1, height: 52)
+            dateHalf(value: vm.returnPicked ? Self.dateFmt.string(from: vm.returnDate) : "Return") { sheet = .returnDate }
+        }
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
+    }
+
+    private func dateHalf(value: String, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(spacing: 10) {
+                Image(systemName: "calendar")
+                    .font(.app(19, .light)).foregroundStyle(Theme.inkDim)
+                    .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
+                Text(value).font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+        }.buttonStyle(.plain)
     }
 
     private func tile(icon: String, value: String) -> some View {
