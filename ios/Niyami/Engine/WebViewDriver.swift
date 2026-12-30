@@ -154,6 +154,30 @@ final class WebViewDriver {
         // Default data store is persistent, so cookies (incl. JSESSIONID) carry
         // across the whole flow, like Playwright's persistent profile dir.
         config.websiteDataStore = .default()
+        // The airline site's anti-bot scripts probe `navigator.geolocation`.
+        // Once the app has a location usage string (for the RTL map), that probe
+        // would pop a system location prompt on the flight page. Stub geolocation
+        // to deny immediately so the engine never asks the user for location.
+        let geoStub = """
+        (function () {
+          try {
+            var deny = function (_s, err) {
+              if (typeof err === 'function') {
+                err({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1,
+                      POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
+              }
+            };
+            var geo = { getCurrentPosition: deny, watchPosition: function () { return 0; },
+                        clearWatch: function () {} };
+            Object.defineProperty(navigator, 'geolocation', {
+              configurable: true, get: function () { return geo; }
+            });
+          } catch (e) {}
+        })();
+        """
+        config.userContentController.addUserScript(
+            WKUserScript(source: geoStub, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         webView = WKWebView(frame: .zero, configuration: config)
         webView.isHidden = true
         webView.navigationDelegate = navigator

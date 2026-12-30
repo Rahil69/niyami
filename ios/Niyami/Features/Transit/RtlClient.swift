@@ -29,6 +29,7 @@ enum TransportError: LocalizedError, Equatable {
 /// so they never hit the live backend.
 protocol RtlTransport: Sendable {
     func busLines() async throws -> [TransitLine]
+    func ferryLines() async throws -> [TransitLine]
     func line(_ id: String) async throws -> LineDetail
     func liveLine(_ id: String) async throws -> LiveLine
     func stop(_ id: String) async throws -> StopBoard
@@ -42,6 +43,7 @@ actor RtlClient: RtlTransport {
     private let session: URLSession
 
     private var linesCache: (value: [TransitLine], at: Date)?
+    private var ferryCache: (value: [TransitLine], at: Date)?
     private static let linesTTL: TimeInterval = 120
 
     init() {
@@ -90,15 +92,25 @@ actor RtlClient: RtlTransport {
         return lines
     }
 
+    func ferryLines() async throws -> [TransitLine] {
+        if let c = ferryCache, Date().timeIntervalSince(c.at) < Self.linesTTL { return c.value }
+        let root = try await request("/v1/vessel/routedetails")
+        let lines = RtlReply.harbourFerries(root)
+        ferryCache = (lines, Date())
+        return lines
+    }
+
     private func findLine(_ id: String) async throws -> TransitLine {
-        guard let line = try await busLines().first(where: { $0.id == id }) else { throw TransportError.noRoute }
+        let pool = id.hasPrefix("harbour-ferry-") ? try await ferryLines() : try await busLines()
+        guard let line = pool.first(where: { $0.id == id }) else { throw TransportError.noRoute }
         return line
     }
 
     func line(_ id: String) async throws -> LineDetail {
         let line = try await findLine(id)
         var segments: [[LngLat]] = []
-        if let shape = try? await request("/v2/bus/roadshape", body: ["routeCode": line.code]) as? [String: Any] {
+        if line.service == .bus,
+           let shape = try? await request("/v2/bus/roadshape", body: ["routeCode": line.code]) as? [String: Any] {
             segments = RtlReply.shape(shape)
         }
         if segments.isEmpty {
@@ -109,6 +121,8 @@ actor RtlClient: RtlTransport {
 
     func liveLine(_ id: String) async throws -> LiveLine {
         let line = try await findLine(id)
+        // Only buses report where they are; the same code asked there is another route.
+        guard line.service == .bus else { return LiveLine(vehicles: [], arrivals: []) }
         let body = ["routeCode": line.code]
         async let vehiclesTask = positions(body: body)
         async let arrivalsTask = arrivals(body: body)
@@ -145,10 +159,17 @@ actor RtlClient: RtlTransport {
         return StopBoard(stop: stop, calls: calls)
     }
 
+    /// Buses and ferries are sold the same way at different addresses.
+    private static func checkout(_ service: RtlService) -> (products: String, book: String, pay: String) {
+        service == .bus
+            ? ("/v1/bus/productdetails", "/v2/bus/bookticket", "/v2/bus/payment")
+            : ("/v1/vessel/productdetails", "/v1/vessel/bookticket", "/v1/vessel/payment")
+    }
+
     func tickets(_ lineId: String) async throws -> Tickets {
         let line = try await findLine(lineId)
         let body: [String: Any] = ["routeCode": line.code, "deviceType": 1]
-        guard let obj = try await request("/v1/bus/productdetails", body: body) as? [String: Any] else {
+        guard let obj = try await request(Self.checkout(line.service).products, body: body) as? [String: Any] else {
             throw TransportError.unexpected
         }
         return RtlReply.tickets(obj)
@@ -156,6 +177,7 @@ actor RtlClient: RtlTransport {
 
     func buy(_ order: TicketOrder) async throws -> PlacedOrder {
         let line = try await findLine(order.lineId)
+        let checkout = Self.checkout(line.service)
         var booking: [String: Any] = [
             "routeCode": line.code, "productCode": order.ticketType,
             "ticketCount": order.count, "email": order.email, "deviceType": 1,
@@ -164,12 +186,12 @@ actor RtlClient: RtlTransport {
             booking["sourceCode"] = from
             booking["destinationCode"] = to
         }
-        guard let b = try await request("/v2/bus/bookticket", body: booking) as? [String: Any],
+        guard let b = try await request(checkout.book, body: booking) as? [String: Any],
               let rawId = RtlReply.bookingId(b) else { throw TransportError.unexpected }
 
         // A new card that isn't saved — what RTL's site sends for a guest.
         let payment: [String: Any] = ["bookingId": rawId, "tokenize": 0, "cardId": NSNull(), "paymentType": 1]
-        guard let p = try await request("/v2/bus/payment", body: payment) as? [String: Any],
+        guard let p = try await request(checkout.pay, body: payment) as? [String: Any],
               let url = RtlReply.paymentURL(p) else { throw TransportError.unexpected }
 
         return PlacedOrder(bookingId: RtlReply.stringValue(rawId), paymentURL: url)
