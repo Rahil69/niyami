@@ -285,19 +285,11 @@ struct SearchView: View {
     }
 
     private var emptyWallet: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "ticket.fill").font(.app(30)).foregroundStyle(.white.opacity(0.95))
-            Text("Your wallet is empty").font(.app(16, .bold)).foregroundStyle(.white)
-            Text("Tickets you book — flights, bus and ferry — land here, ready to scan.")
-                .font(.niyamiCaption).foregroundStyle(.white.opacity(0.85))
-                .multilineTextAlignment(.center).frame(maxWidth: 260)
+        VStack(spacing: 12) {
+            WalletIllustration().frame(height: 180).frame(maxWidth: .infinity)
+            Text("No active tickets").font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 44)
-        .background(LinearGradient(colors: [Theme.accentSoft1, Theme.accentSoft2],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing))
-        .overlay(alignment: .leading) { Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: -9) }
-        .overlay(alignment: .trailing) { Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: 9) }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.top, 2)
     }
 
     private var canSearch: Bool {
@@ -349,6 +341,52 @@ struct SearchView: View {
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "d-M-yy"; return f
     }()
+}
+
+// MARK: - 3D wallet (empty state)
+
+/// A little blue billfold — body, front pocket with a snap, and stitching —
+/// shaded with gradients so it reads as a 3D object. No text.
+private struct WalletIllustration: View {
+    var body: some View {
+        ZStack {
+            // Body
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: 0x9AA0F5), Color(hex: 0x5059CC)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            // Top sheen for depth
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(LinearGradient(colors: [.white.opacity(0.28), .clear],
+                                     startPoint: .top, endPoint: .center))
+
+            // Front pocket
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ZStack(alignment: .top) {
+                    UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 30,
+                                           bottomTrailingRadius: 30, topTrailingRadius: 20,
+                                           style: .continuous)
+                        .fill(LinearGradient(colors: [Color(hex: 0x6670EC), Color(hex: 0x3B44AE)],
+                                             startPoint: .top, endPoint: .bottom))
+                    // thin shadow line where the pocket meets the body, then a highlight rim
+                    Rectangle().fill(.black.opacity(0.12)).frame(height: 1)
+                    Rectangle().fill(.white.opacity(0.22)).frame(height: 2).offset(y: 1)
+                    // Snap button straddling the rim
+                    Circle().fill(.white.opacity(0.95))
+                        .frame(width: 18, height: 18)
+                        .overlay(Circle().fill(Color(hex: 0x4B57D6)).frame(width: 7, height: 7))
+                        .offset(y: -9)
+                }
+                .frame(height: 98)
+            }
+
+            // Stitching
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                .padding(12)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
 }
 
 // MARK: - Wallet ticket card
