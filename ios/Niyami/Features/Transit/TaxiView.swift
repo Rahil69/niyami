@@ -16,9 +16,9 @@ struct TaxiView: View {
         ZStack {
             SeaBackground()
             VStack(spacing: 10) {
-                NiyamiHeader()
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
+                    .padding(.top, 8)
                 Spacer()
                 VStack(spacing: 12) {
                     Circle()

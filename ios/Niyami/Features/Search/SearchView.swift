@@ -19,15 +19,9 @@ struct SearchView: View {
     var body: some View {
         NavigationStack(path: $vm.path) {
             VStack(spacing: 10) {
-                NiyamiHeader {
-                    Menu {
-                        Button { Task { await vm.resetBrowser() } } label: {
-                            Label("Reset browser (clear cookies)", systemImage: "trash")
-                        }
-                    } label: { HeaderCircle(system: "trash") }
-                }
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
+                    .padding(.top, 8)
                 switch vm.phase {
                 case .loading: loading
                 case .error(let message): errorView(message)
