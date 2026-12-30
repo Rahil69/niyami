@@ -37,6 +37,13 @@ final class BookingViewModel {
     var destinationCode = ""
     var departDate = Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
     var returnDate = Calendar.current.date(byAdding: .day, value: 10, to: .now) ?? .now
+    /// Until the traveller actually opens the picker, the tiles prompt "Departure"
+    /// / "Return" rather than showing the default date as if it were chosen.
+    var departPicked = false
+    var returnPicked = false
+    /// Set once the traveller picks a return date themselves — after that, changing
+    /// the departure date no longer re-defaults the return to match it.
+    var returnManual = false
     var passengers = PassengerCounts()
     var nationality = "MV"
 

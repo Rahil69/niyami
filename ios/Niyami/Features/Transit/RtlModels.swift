@@ -43,6 +43,15 @@ struct LngLat: Codable, Equatable, Hashable {
     var lat: Double
 
     var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lng) }
+
+    func meters(to other: LngLat) -> Double {
+        CLLocation(latitude: lat, longitude: lng)
+            .distance(from: CLLocation(latitude: other.lat, longitude: other.lng))
+    }
+}
+
+extension CLLocationCoordinate2D {
+    var lngLat: LngLat { LngLat(lng: longitude, lat: latitude) }
 }
 
 /// A route. Its stops are always loaded with it.

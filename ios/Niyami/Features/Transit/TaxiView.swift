@@ -15,7 +15,7 @@ struct TaxiView: View {
     var body: some View {
         ZStack {
             SeaBackground()
-            VStack(spacing: 0) {
+            VStack(spacing: 10) {
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
                     .padding(.top, 8)

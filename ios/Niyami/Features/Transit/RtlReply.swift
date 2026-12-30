@@ -73,7 +73,7 @@ enum RtlReply {
 
     // MARK: - Lines
 
-    private static func lineStop(_ s: [String: Any]) -> LineStop? {
+    private static func lineStop(_ service: RtlService, _ s: [String: Any]) -> LineStop? {
         guard let p = point(s), let code = str(s, "code") else { return nil }
         let departures = array(s["timings"]).compactMap(obj)
             .sorted { (dbl($0, "order") ?? 0) < (dbl($1, "order") ?? 0) }
@@ -81,22 +81,23 @@ enum RtlReply {
                 guard let timing = str(t, "timing"), !timing.isEmpty else { return nil }
                 return String(timing.prefix(5))
             }
-        return LineStop(id: "bus-\(code)", name: (str(s, "name") ?? "").trimmed, point: p, departures: departures)
+        return LineStop(id: "\(service.rawValue)-\(code)", name: (str(s, "name") ?? "").trimmed, point: p, departures: departures)
     }
 
-    private static func makeLine(_ route: [String: Any]) -> TransitLine? {
+    private static func makeLine(_ service: RtlService, _ route: [String: Any],
+                                 stopsKey: String, area: String?) -> TransitLine? {
         guard let code = str(route, "code") else { return nil }
-        let stops = array(route["busRouteStopList"]).compactMap(obj)
+        let stops = array(route[stopsKey]).compactMap(obj)
             .sorted { (dbl($0, "order") ?? 0) < (dbl($1, "order") ?? 0) }
-            .compactMap(lineStop)
+            .compactMap { lineStop(service, $0) }
         let color = str(route, "color").flatMap { isHexColor($0) ? $0 : nil } ?? defaultColor
         return TransitLine(
-            id: "bus-\(code)",
-            service: .bus,
+            id: "\(service.rawValue)-\(code)",
+            service: service,
             code: code,
             number: (str(route, "routeNumber") ?? "").trimmed,
             name: (str(route, "name") ?? "").trimmed,
-            area: (str(route, "depotName") ?? "").trimmed,
+            area: (area ?? str(route, "depotName") ?? "").trimmed,
             color: color,
             fare: dbl(route, "fare"),
             stops: stops,
@@ -114,8 +115,15 @@ enum RtlReply {
             groups.append(array(g["routeResponse"]))
         }
         return groups.flatMap { group in
-            sortLines(group.compactMap(obj).compactMap(makeLine))
+            sortLines(group.compactMap(obj).compactMap { makeLine(.bus, $0, stopsKey: "busRouteStopList", area: nil) })
         }
+    }
+
+    /// Harbour ferries — the endpoint returns a bare array of routes.
+    static func harbourFerries(_ data: Any) -> [TransitLine] {
+        sortLines(array(data).compactMap(obj).compactMap {
+            makeLine(.harbourFerry, $0, stopsKey: "stopList", area: "Greater Malé")
+        })
     }
 
     // MARK: - Road shape, live buses, arrivals
@@ -212,14 +220,14 @@ enum RtlReply {
 
     static func stops(of lines: [TransitLine]) -> [Stop] {
         var order: [String] = []
-        var byId: [String: (stop: LineStop, lineIds: [String])] = [:]
+        var byId: [String: (stop: LineStop, line: TransitLine, lineIds: [String])] = [:]
         for line in lines {
             for s in line.stops {
                 if var e = byId[s.id] {
                     if !e.lineIds.contains(line.id) { e.lineIds.append(line.id) }
                     byId[s.id] = e
                 } else {
-                    byId[s.id] = (s, [line.id])
+                    byId[s.id] = (s, line, [line.id])
                     order.append(s.id)
                 }
             }
@@ -227,7 +235,7 @@ enum RtlReply {
         return order.compactMap { id in
             guard let e = byId[id] else { return nil }
             return Stop(id: e.stop.id, name: e.stop.name, point: e.stop.point,
-                        service: .bus, area: "", lineIds: e.lineIds)
+                        service: e.line.service, area: e.line.area, lineIds: e.lineIds)
         }
     }
 }
