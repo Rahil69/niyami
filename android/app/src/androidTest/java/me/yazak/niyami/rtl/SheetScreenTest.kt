@@ -2,6 +2,9 @@ package me.yazak.niyami.rtl
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,11 +29,21 @@ class SheetScreenTest {
         ui.waitForIdle()
     }
 
-    private fun top() = ui.onNodeWithText("Book a bus").getUnclippedBoundsInRoot().top
+    private fun top() = ui.onNodeWithText("From").getUnclippedBoundsInRoot().top
 
-    private fun swipeTitle(by: Float) {
-        ui.onNodeWithText("Book a bus").performTouchInput { swipe(center, center.copy(y = center.y + by * density), 200) }
+    private fun swipePage(by: Float) {
+        ui.onNodeWithContentDescription(if (by > 0) "Show map" else "Hide map").performTouchInput { swipe(center, center.copy(y = center.y + by * density), 200) }
         settle()
+    }
+
+    private fun waitFor(what: String) {
+        val end = System.currentTimeMillis() + 30_000
+        while (System.currentTimeMillis() < end) {
+            if (ui.onAllNodesWithText(what).fetchSemanticsNodes().isNotEmpty()) return
+            settle()
+            Thread.sleep(50)
+        }
+        throw AssertionError("Waited too long for $what")
     }
 
     private fun back() {
@@ -45,17 +58,16 @@ class SheetScreenTest {
         settle()
         ui.onNodeWithText("Taxi").performClick()
         settle()
-        ui.onNodeWithText("Book a taxi").assertIsDisplayed()
         ui.onNodeWithText("Taxis aren't here yet").assertIsDisplayed()
         ui.onNodeWithContentDescription("Search route, stop or island").assertDoesNotExist()
-        ui.onNodeWithText("Bus").performClick()
+        ui.onNodeWithText("RTL").performClick()
         settle()
-        ui.onNodeWithText("Book a bus").assertIsDisplayed()
+        waitFor("Search Buses")
         ui.onNodeWithText("Taxis aren't here yet").assertDoesNotExist()
     }
 
     @Test
-    fun busesAndFerriesArePagesOfTheirOwn() {
+    fun busesAndFerriesShareAPage() {
         ui.runOnUiThread {
             val model = androidx.lifecycle.ViewModelProvider(ui.activity)[RtlModel::class.java]
             model.open(Screen.Route("bus-133"))
@@ -68,44 +80,74 @@ class SheetScreenTest {
         ui.mainClock.autoAdvance = false
         ui.setContent { NiyamiTheme { RtlApp(onClose = {}, onFlights = {}) } }
         settle()
-        ui.onNodeWithText("Book a ferry").assertIsDisplayed()
-        ui.onNodeWithText("RTL").assertDoesNotExist()
+        waitFor("Search Ferries")
+        ui.onNodeWithText("Bus").performClick()
+        waitFor("Search Buses")
     }
 
     @Test
-    fun theSheetSwipesBetweenItsStopsAndLeadsBackToFlights() {
+    fun thePagePullsDownFromTheMapAndLeadsBackToFlights() {
         ui.mainClock.autoAdvance = false
         ui.setContent { NiyamiTheme { RtlApp(onClose = { closed++ }, onFlights = { flights++ }) } }
+        waitFor("From")
         settle()
-        val half = top()
+        val closedTop = top()
+        val model = androidx.lifecycle.ViewModelProvider(ui.activity)[RtlModel::class.java]
+        assertTrue(model.isAtRoot)
 
-        swipeTitle(-200f)
-        val full = top()
-        assertTrue("$full is not above $half", full < half)
-        // Back lowers it before it leaves.
+        swipePage(300f)
+        assertTrue("${top()} is not below $closedTop", top() > closedTop + 100.dp)
+        assertEquals(false, model.isAtRoot)
+        ui.onNodeWithText("From").assertIsDisplayed()
+        ui.onNodeWithText("Flights").assertIsDisplayed()
+        // Back covers the map before it leaves.
         back()
-        assertEquals(half.value, top().value, 1f)
+        assertEquals(closedTop.value, top().value, 1f)
         assertEquals(0, closed)
 
-        swipeTitle(120f)
-        assertTrue("${top()} is not below $half", top() > half)
-        ui.onNodeWithText("Ferry").assertIsDisplayed()
-
         // For those who can't swipe.
-        ui.onNodeWithContentDescription("Show more").performClick()
+        ui.onNodeWithContentDescription("Show map").performClick()
         settle()
-        assertEquals(half.value, top().value, 1f)
-        ui.onNodeWithContentDescription("Show more").performClick()
+        assertTrue(top() > closedTop + 100.dp)
+        ui.onNodeWithContentDescription("Hide map").performClick()
         settle()
-        assertEquals(full.value, top().value, 1f)
-        ui.onNodeWithContentDescription("Show less").performClick()
-        settle()
-        assertEquals(half.value, top().value, 1f)
+        assertEquals(closedTop.value, top().value, 1f)
 
         ui.onNodeWithText("Flights").performClick()
         settle()
         assertEquals(1, flights)
         back()
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun aSearchShowsItsRoutesOverTheMapAndFillsInTheTicket() {
+        ui.mainClock.autoAdvance = false
+        ui.setContent { NiyamiTheme { RtlApp(onClose = {}, onFlights = {}) } }
+        val model = androidx.lifecycle.ViewModelProvider(ui.activity)[RtlModel::class.java]
+        waitFor("Search Buses")
+        val end = System.currentTimeMillis() + 20_000
+        while (model.from == null && System.currentTimeMillis() < end) settle()
+        ui.runOnUiThread {
+            model.count = 2
+            model.round = true
+            model.pick("Greater Male'-MLE", "Greater Male'-HM1")
+        }
+        settle()
+        ui.onNodeWithText("Search Buses").performClick()
+        waitFor("Ticket")
+        assertEquals(false, model.isAtRoot)
+        val found = checkNotNull(model.found)
+        assertEquals("Malé", found.from.name)
+        assertTrue(found.lines.all { found.boarding(it) != null })
+        ui.onNodeWithText("Malé").assertExists()
+        ui.runOnUiThread { model.openTicket(found.lines.first()) }
+        waitFor("Card number")
+        // As many as were searched for, at one price wherever they go in Malé.
+        ui.onNodeWithText("2 tickets").assertExists()
+        // Nothing can be paid before there is a card.
+        ui.onNodeWithText("Pay MVR", substring = true).assertIsNotEnabled()
+        back()
+        assertEquals(found, model.found)
     }
 }

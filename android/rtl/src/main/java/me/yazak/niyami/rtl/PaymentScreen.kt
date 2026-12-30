@@ -204,6 +204,7 @@ private fun Bought(line: Line?, ticket: BoughtTicket?, page: BmlCardPayClient.Pa
 @Composable
 private fun PayProblem.text() = when (this) {
     is PayProblem.Said -> words
+    is PayProblem.OtherAmount -> stringResource(R.string.other_amount, amount)
     PayProblem.NotSent -> stringResource(R.string.pay_not_sent)
     is PayProblem.Unsure -> stringResource(R.string.pay_unsure, why)
     is PayProblem.NotPaid -> stringResource(R.string.pay_not_paid, why)

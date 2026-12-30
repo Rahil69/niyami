@@ -45,7 +45,9 @@ import me.yazak.niyami.support.LocalMorph
 import me.yazak.niyami.support.MORPH_MILLIS
 import me.yazak.niyami.support.Theme
 
-val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+/** How round the top of a sheet over the map is. */
+val SHEET_CORNER = 28.dp
+val SheetShape = RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER)
 
 /** How fast a swipe has to be to go on to the next stop, in pixels a second. */
 private const val SWIPE = 700f
@@ -53,8 +55,8 @@ private const val SWIPE = 700f
 /** How far a slow swipe has to go for the same. */
 private val FAR = 56.dp
 
-/** How far a sheet is pulled up: its head, the search, or everything. */
-enum class Rise { PEEK, HALF, FULL }
+/** Whether the page covers the map, or is pulled down until only where the trip goes shows. */
+enum class Rise { PEEK, FULL }
 
 /**
  * Where a sheet goes when it is let go [at] a height, having last rested at [from]. A quick swipe
@@ -73,7 +75,7 @@ internal fun nextStop(stops: Map<Rise, Float>, from: Rise, at: Float, speed: Flo
     return (onwards ?: stops.minBy { kotlin.math.abs(it.value - at) }).key
 }
 
-/** The sheet over the map, which swipes between three stops. */
+/** The sheet over the map, which swipes between two stops. */
 @Stable
 class SheetState(start: Rise, private val scope: CoroutineScope, private val far: Float) {
     private val drag = AnchoredDraggableState(start)
@@ -85,13 +87,15 @@ class SheetState(start: Rise, private val scope: CoroutineScope, private val far
     /** Where it last came to rest. */
     val rested get() = drag.settledValue
 
-    /** How far it is above its lowest stop, where only its head shows, in pixels. */
+    /** How far it is above its lowest stop, in pixels. */
     val raisedBy get() = top?.let { drag.anchors.positionOf(Rise.PEEK) - it } ?: Float.MAX_VALUE
 
-    fun measure(peek: Float, half: Float, full: Float) = drag.updateAnchors(
+    /** From 0, where it covers the map, to 1, where it is all the way down. */
+    val opened get() = top?.let { ((it - drag.anchors.positionOf(Rise.FULL)) / (drag.anchors.positionOf(Rise.PEEK) - drag.anchors.positionOf(Rise.FULL)).coerceAtLeast(1f)).coerceIn(0f, 1f) } ?: 0f
+
+    fun measure(peek: Float, full: Float) = drag.updateAnchors(
         DraggableAnchors {
             Rise.PEEK at peek
-            Rise.HALF at half
             Rise.FULL at full
         },
         drag.targetValue,
@@ -147,7 +151,7 @@ class SheetState(start: Rise, private val scope: CoroutineScope, private val far
 fun rememberSheet(): SheetState {
     val scope = rememberCoroutineScope()
     val far = with(LocalDensity.current) { FAR.toPx() }
-    return rememberSaveable(saver = Saver({ it.rested.name }, { SheetState(Rise.valueOf(it), scope, far) })) { SheetState(Rise.HALF, scope, far) }
+    return rememberSaveable(saver = Saver({ it.rested.name }, { SheetState(Rise.valueOf(it), scope, far) })) { SheetState(Rise.FULL, scope, far) }
 }
 
 @Composable

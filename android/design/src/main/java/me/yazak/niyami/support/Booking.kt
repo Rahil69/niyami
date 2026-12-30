@@ -1,5 +1,20 @@
 package me.yazak.niyami.support
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,26 +110,40 @@ object ConcaveCard : Shape {
     }
 }
 
-/** One of the services at the top of a search. Without [onClick] it only shows where you are. */
+/** One of the services at the top of a page. [overMap] fills those that aren't open, so that they can be read there. */
 @Composable
-fun ServicePill(icon: Painter, name: String, active: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    val color = if (active) Theme.ink else Theme.inkFaint
+fun ServicePill(icon: Painter, name: String, active: Boolean, modifier: Modifier = Modifier, overMap: Boolean = false, onClick: () -> Unit) {
+    val color = if (active) Theme.ink else Theme.inkDim
     Row(
         modifier
             .clip(CircleShape)
-            .then(if (active) Modifier.background(Theme.surface).border(1.dp, Theme.line, CircleShape) else Modifier)
-            .then(if (onClick == null) Modifier else Modifier.selectable(active, role = Role.Tab, onClick = onClick))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        Arrangement.spacedBy(8.dp),
+            .then(if (active) Modifier.background(Theme.surface) else if (overMap) Modifier.background(Theme.paper) else Modifier)
+            .border(1.5.dp, Theme.line, CircleShape)
+            .selectable(active, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 10.dp, vertical = 14.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(18.dp), tint = color)
-        Text(name, style = Theme.sans(15, FontWeight.SemiBold), color = color, maxLines = 1)
+        Text(name, style = Theme.sans(15, FontWeight.SemiBold), color = color, maxLines = 1, autoSize = fit(15))
     }
 }
 
+/** Letters that shrink rather than being cut off. */
+private fun fit(size: Int) = TextAutoSize.StepBased((size * .7f).sp, size.sp, .5.sp)
+
 /** Where a trip starts or ends: a [code] of three characters, and a [name] for places that few know by a code. */
-class TripEnd(val label: String, val code: String?, val name: String? = null, val onClick: () -> Unit)
+class TripEnd(
+    val label: String,
+    val code: String?,
+    val name: String? = null,
+    /** False only says the name to screen readers. */
+    val showsName: Boolean = true,
+    val onClick: () -> Unit,
+) {
+    internal val shownName get() = name?.takeIf { showsName }
+}
 
 /** How far down the tiles start, below their label. */
 private val LABEL = 24.dp
@@ -122,12 +151,12 @@ private val LABEL = 24.dp
 /** From and to on tiles, with the way between them and a button to turn it around. */
 @Composable
 fun RoutePicker(from: TripEnd, to: TripEnd, swap: String, canSwap: Boolean = true, onSwap: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = if (from.name == null) 18.dp else 0.dp), Alignment.TopCenter) {
+    Box(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 18.dp), Alignment.TopCenter) {
         RouteLines(Modifier.morph("lines").padding(top = LABEL + 6.dp).size(140.dp, 30.dp))
         Row(Modifier.fillMaxWidth()) {
             End(from, Alignment.Start, Modifier.weight(1f))
             // As wide as the lines between them.
-            Spacer(Modifier.width(if (from.name == null) 108.dp else 72.dp))
+            Spacer(Modifier.width(100.dp))
             End(to, Alignment.End, Modifier.weight(1f))
         }
         IconButton(
@@ -147,7 +176,7 @@ private fun End(end: TripEnd, side: Alignment.Horizontal, modifier: Modifier) = 
     Text(end.label, style = Theme.caption, color = Theme.inkDim)
     Row(
         // Read as one word, and not at all when the name follows.
-        Modifier.morph("tiles $side").widthIn(max = 100.dp).clearAndSetSemantics { if (end.name == null) contentDescription = end.code.orEmpty() },
+        Modifier.morph("tiles $side").widthIn(max = 100.dp).clearAndSetSemantics { if (end.shownName == null) contentDescription = end.name ?: end.code.orEmpty() },
         Arrangement.spacedBy(5.dp),
     ) {
         // The tiles don't grow with the text size, so neither do their letters.
@@ -157,21 +186,22 @@ private fun End(end: TripEnd, side: Alignment.Horizontal, modifier: Modifier) = 
             Box(Modifier.weight(1f).height(44.dp).background(Theme.surface, RoundedCornerShape(9.dp)), Alignment.Center) {
                 Text(
                     "${letter ?: '–'}",
-                    style = Theme.sans(22, FontWeight.Medium).copy(fontSize = size, lineHeight = size),
+                    style = Theme.sans(22, FontWeight.SemiBold).copy(fontSize = size, lineHeight = size),
                     color = if (letter == null) Theme.inkFaint else Theme.ink,
                     maxLines = 1,
                 )
             }
         }
     }
-    if (end.name != null) {
+    end.shownName?.let {
         Text(
-            end.name, style = Theme.caption, color = if (end.code == null) Theme.accent else Theme.ink,
-            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
+            it, style = Theme.sans(14, FontWeight.Medium), color = if (end.code == null) Theme.accent else Theme.inkDim,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = if (side == Alignment.Start) TextAlign.Start else TextAlign.End,
         )
     }
 }
+
 
 /** A dashed arc over a solid one. Both fade out before they reach the tiles. */
 @Composable
@@ -195,81 +225,132 @@ fun OptionTiles(content: @Composable RowScope.() -> Unit) =
 
 /** One choice of a trip, on a card with scooped corners. */
 @Composable
-fun RowScope.OptionTile(icon: Painter, value: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .clip(ConcaveCard)
-            .background(Theme.surface)
-            .clickable(enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 20.dp),
-        Arrangement.spacedBy(10.dp),
-        Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(44.dp).background(Theme.surfaceHi, CircleShape), Alignment.Center) {
-            Icon(icon, null, Modifier.size(21.dp), tint = Theme.inkDim)
-        }
-        Text(value, style = Theme.sans(14, FontWeight.SemiBold), color = Theme.ink, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+fun RowScope.OptionTile(icon: Painter, value: String, enabled: Boolean = true, onClick: () -> Unit) = Tile(icon, enabled, 0f, onClick) {
+    Text(value, style = Theme.sans(14, FontWeight.SemiBold), color = Theme.ink, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+}
+
+/** One way or return. Its arrows turn around, and the words change places. */
+@Composable
+fun RowScope.TripTile(round: Boolean, oneWay: String, both: String, onClick: () -> Unit) {
+    val turn by animateFloatAsState(if (round) 180f else 0f, spring(.72f, Spring.StiffnessMediumLow), label = "turn")
+    Tile(rememberVectorPainter(Icons.Default.SwapHoriz), true, turn, onClick) {
+        AnimatedContent(
+            round,
+            transitionSpec = { slideInVertically { -it } + fadeIn() togetherWith slideOutVertically { it } + fadeOut() },
+            label = "trip",
+        ) { Text(if (it) both else oneWay, style = Theme.sans(14, FontWeight.SemiBold), color = Theme.ink, maxLines = 1) }
     }
 }
 
-/** A ticket in short. Without [onClick] it is only shown. */
+@Composable
+private fun RowScope.Tile(icon: Painter, enabled: Boolean, turn: Float, onClick: () -> Unit, text: @Composable () -> Unit) = Column(
+    Modifier
+        .weight(1f)
+        .fillMaxHeight()
+        .clip(ConcaveCard)
+        .background(Theme.surface)
+        .clickable(enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 6.dp, vertical = 20.dp),
+    Arrangement.spacedBy(10.dp),
+    Alignment.CenterHorizontally,
+) {
+    TileIcon(icon, turn)
+    text()
+}
+
+@Composable
+private fun TileIcon(icon: Painter, turn: Float = 0f) = Box(Modifier.size(44.dp).background(Theme.surfaceHi, CircleShape), Alignment.Center) {
+    Icon(icon, null, Modifier.size(21.dp).graphicsLayer { rotationZ = turn }, tint = Theme.inkDim)
+}
+
+/** Both days of a return trip on one card. */
+@Composable
+fun DatesCard(icon: Painter, first: String, last: String, onFirst: () -> Unit, onLast: () -> Unit) = Row(
+    Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(ConcaveCard).background(Theme.surface),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    @Composable
+    fun half(text: String, onClick: () -> Unit) = Column(
+        Modifier.weight(1f).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 20.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterHorizontally,
+    ) {
+        TileIcon(icon)
+        Text(text, style = Theme.sans(14, FontWeight.SemiBold), color = Theme.ink, maxLines = 1)
+    }
+    half(first, onFirst)
+    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 18.dp).background(Theme.line))
+    half(last, onLast)
+}
+
+/** A ticket as a boarding pass, with holes where it tears. Without [onClick] it is only shown. */
 @Composable
 fun WalletCard(
     title: String,
-    icon: @Composable () -> Painter,
+    state: String,
+    icon: Painter,
     names: Pair<String, String>,
     details: Pair<String, String>,
     first: Pair<String, String>,
     last: Pair<String, String>,
     modifier: Modifier = Modifier,
+    /** What is behind it, which shows through the holes. */
+    behind: Color = Theme.surface,
     turn: Float = 0f,
     onClick: (() -> Unit)? = null,
+) = Column(
+    modifier
+        .width(300.dp)
+        .clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFF8E95F2), Color(0xFF6670EC))))
+        .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)),
 ) {
-    val quiet = Color.White.copy(alpha = .75f)
-    Column(
-        modifier
-            .width(290.dp)
-            .clip(RoundedCornerShape(Theme.cardRadius))
-            .background(Brush.linearGradient(listOf(Color(0xFF8E95F2), Color(0xFF6670EC))))
-            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
-            .padding(18.dp),
-        Arrangement.spacedBy(16.dp),
-    ) {
+    val quiet = Color.White.copy(alpha = .8f)
+    Column(Modifier.padding(18.dp), Arrangement.spacedBy(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), Color.White, style = Theme.sans(14, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(icon(), null, Modifier.size(18.dp).rotate(turn), tint = Color.White)
+            Icon(icon, null, Modifier.size(16.dp).rotate(turn), tint = Color.White)
+            Text(title, Modifier.padding(horizontal = 6.dp).weight(1f), Color.White, style = Theme.sans(13, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                state,
+                Modifier.background(Color.White.copy(alpha = .22f), CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
+                Color.White, style = Theme.sans(9, FontWeight.Bold).copy(letterSpacing = .5.sp), maxLines = 1,
+            )
         }
-        // Islands have names where airports have codes.
-        val size = if (maxOf(names.first.length, names.second.length) > 5) 16 else 24
         Row(verticalAlignment = Alignment.CenterVertically) {
-            WalletText(names.first, details.first, size, quiet, Alignment.Start)
-            Icon(icon(), null, Modifier.padding(horizontal = 8.dp).size(20.dp).rotate(turn), tint = quiet)
-            WalletText(names.second, details.second, size, quiet, Alignment.End)
+            WalletText(names.first, details.first, quiet, Alignment.Start)
+            Box(Modifier.padding(horizontal = 10.dp).width(58.dp), Alignment.Center) {
+                Dashes(Color.White.copy(alpha = .45f), Modifier.fillMaxWidth())
+                Icon(icon, null, Modifier.size(18.dp).rotate(turn), tint = Color.White)
+            }
+            WalletText(names.second, details.second, quiet, Alignment.End)
         }
-        Row {
-            for ((field, side) in listOf(first to Alignment.Start, last to Alignment.End)) {
-                Column(Modifier.weight(1f), horizontalAlignment = side) {
-                    Text(field.first, style = Theme.sans(11, FontWeight.Medium), color = quiet)
-                    Text(field.second, style = Theme.sans(13, FontWeight.SemiBold), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+    }
+    Box(Modifier.fillMaxWidth().height(18.dp), Alignment.Center) {
+        Dashes(Color.White.copy(alpha = .5f), Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Box(Modifier.align(Alignment.CenterStart).offset(x = (-9).dp).size(18.dp).background(behind, CircleShape))
+        Box(Modifier.align(Alignment.CenterEnd).offset(x = 9.dp).size(18.dp).background(behind, CircleShape))
+    }
+    Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        for ((field, side) in listOf(first to Alignment.Start, last to Alignment.End)) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp), side) {
+                Text(field.first, style = Theme.sans(10, FontWeight.Medium), color = quiet)
+                Text(field.second, style = Theme.sans(13, FontWeight.SemiBold), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
 @Composable
-private fun RowScope.WalletText(name: String, detail: String, size: Int, quiet: Color, side: Alignment.Horizontal) =
-    Column(Modifier.weight(1f), horizontalAlignment = side) {
-        Text(name, style = Theme.heading(size), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun RowScope.WalletText(name: String, detail: String, quiet: Color, side: Alignment.Horizontal) =
+    Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp), side) {
+        Text(name, style = Theme.heading(30), color = Color.White, maxLines = 1, autoSize = fit(30))
         if (detail.isNotEmpty()) Text(detail, style = Theme.sans(11, FontWeight.Medium), color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
 /** A choice that slides up from the bottom. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChoiceSheet(title: String, close: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
+fun ChoiceSheet(title: String, close: String, onClose: () -> Unit, onPress: () -> Unit = onClose, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
     onDismissRequest = onClose,
     containerColor = Theme.surface,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -277,13 +358,13 @@ fun ChoiceSheet(title: String, close: String, onClose: () -> Unit, content: @Com
     Column(Modifier.imePadding().padding(bottom = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = Theme.heading(20), color = Theme.ink)
-            TextButton(onClose) { Text(close) }
+            TextButton(onPress) { Text(close) }
         }
         content()
     }
 }
 
-/** A calendar for one day between [earliest] and [latest], both included. */
+/** A calendar for one day between [earliest] and [latest], both included. [close] also takes the day that is shown. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateSheet(
@@ -307,7 +388,11 @@ fun DateSheet(
     LaunchedEffect(state.selectedDateMillis) {
         state.selectedDateMillis?.let(::dayOf)?.let { if (it != date && it in earliest..latest) onChange(it) }
     }
-    ChoiceSheet(title, close, onClose) {
+    fun done() {
+        onChange(state.selectedDateMillis?.let(::dayOf)?.takeIf { it in earliest..latest } ?: date)
+        onClose()
+    }
+    ChoiceSheet(title, close, onClose, ::done) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             DatePicker(state, title = null, headline = null, showModeToggle = false)
         }

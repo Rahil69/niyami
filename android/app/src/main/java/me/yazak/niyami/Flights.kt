@@ -1,5 +1,6 @@
 package me.yazak.niyami
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -20,19 +21,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import me.yazak.niyami.rtl.Mode
-import me.yazak.niyami.rtl.ServiceBar
 import me.yazak.niyami.support.*
+
+private val TILE_DATE = DateTimeFormatter.ofPattern("d-M-yy")
+
+/** "Malé City (MLE)" is only Malé here, as its code is above it. */
+internal fun cityName(airport: String?) = airport?.replace(Regex("""\s*\([^)]*\)"""), "")?.removeSuffix(" City")?.trim()?.ifEmpty { null }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Search(b: Booking, openPage: (Mode) -> Unit = {}) {
+fun Search(b: Booking) {
     var dialog by remember { mutableStateOf("") }
     val ready = b.airports.isNotEmpty()
-    ServiceBar(null, {}, openPage)
+    val calendar = rememberVectorPainter(Icons.Outlined.CalendarMonth)
     RoutePicker(
-        TripEnd("From", b.from) { if (ready) dialog = "From" },
-        TripEnd("To", b.to) { if (ready) dialog = "To" },
+        TripEnd("From", b.from, cityName(b.airports[b.from])) { if (ready) dialog = "From" },
+        TripEnd("To", b.to, cityName(b.airports[b.to])) { if (ready) dialog = "To" },
         "Swap",
     ) {
         if (b.from in b.routes[b.to].orEmpty()) {
@@ -41,40 +45,45 @@ fun Search(b: Booking, openPage: (Mode) -> Unit = {}) {
             b.to = temp
         }
     }
-    OptionTiles {
-        OptionTile(
-            rememberVectorPainter(Icons.Default.SwapHoriz),
-            if (b.round) "Return" else "One way",
-        ) {
-            b.round = !b.round
+    val depart = if (b.departPicked) b.date.format(TILE_DATE) else "Departure"
+    Column {
+        OptionTiles {
+            TripTile(b.round, "One way", "Return") { b.round = !b.round }
+            OptionTile(
+                rememberVectorPainter(Icons.Outlined.People),
+                b.counts.sum().let { if (it == 1) "1 Person" else "$it People" },
+            ) {
+                dialog = "Travellers"
+            }
+            if (!b.round) OptionTile(calendar, depart) { dialog = "Departure" }
         }
-        OptionTile(
-            rememberVectorPainter(Icons.Outlined.People),
-            b.counts.sum().let { if (it == 1) "1 person" else "$it people" },
-        ) {
-            dialog = "Travellers"
-        }
-        OptionTile(
-            rememberVectorPainter(Icons.Outlined.CalendarMonth),
-            b.date.format(DateTimeFormatter.ofPattern("d MMM yyyy")),
-        ) {
-            dialog = "Depart"
+        AnimatedVisibility(b.round) {
+            Box(Modifier.padding(top = 12.dp)) {
+                DatesCard(calendar, depart, if (b.returnPicked) b.end.format(TILE_DATE) else "Return", { dialog = "Departure" }) { dialog = "Return" }
+            }
         }
     }
     Box(Modifier.morph("action")) {
+
         when {
-            ready -> Action("Search Flights", b.to in b.destinations && b.nationality.length == 2) { b.search() }
+            ready -> Action("Search Flights", b.to in b.destinations && b.nationality.length == 2) {
+                // Never searches for a day that nobody chose.
+                when {
+                    !b.departPicked -> dialog = "Departure"
+                    b.round && !b.returnPicked -> dialog = "Return"
+                    else -> b.search()
+                }
+            }
             b.unreachable -> Action("Try again") { b.open() }
             else -> Action("Connecting to Maldivian…", false) {}
         }
     }
     if (b.unreachable) Text("Can't reach Maldivian. Check your connection.", color = Dim, fontSize = 14.sp)
     YourFlights(b.tickets.all)
-    if (dialog == "Depart")
-        DateSheet("Depart", "Done", b.date, LocalDate.now(), onClose = { dialog = "" }) {
-            b.date = it
-            if (b.end < it) b.end = it
-        }
+    if (dialog == "Departure")
+        DateSheet("Departure", "Done", b.date, LocalDate.now(), onClose = { dialog = "" }, onChange = b::departOn)
+    else if (dialog == "Return")
+        DateSheet("Return", "Done", maxOf(b.end, b.date), b.date, onClose = { dialog = "" }, onChange = b::returnOn)
     else if (dialog.isNotEmpty())
         ModalBottomSheet(
             onDismissRequest = { dialog = "" },
@@ -277,11 +286,16 @@ fun FareCard(b: Booking, fare: Fare, strong: Boolean, open: (() -> Unit)? = null
 private fun FlightCard(ticket: FlightTicket, modifier: Modifier = Modifier, open: (() -> Unit)? = null) =
     WalletCard(
         ticket.airline,
-        { rememberVectorPainter(Icons.Default.Flight) },
+        when {
+            !ticket.confirmed -> "NOT CONFIRMED"
+            ticket.date < LocalDate.now() -> "FLOWN"
+            else -> "ACTIVE"
+        },
+        rememberVectorPainter(Icons.Default.Flight),
         ticket.from to ticket.to,
         ticket.cityFrom to ticket.cityTo,
         "Date" to ticket.day,
-        "Ref" to ticket.reference,
+        "Booking" to ticket.reference,
         modifier,
         turn = 90f,
         onClick = open,
@@ -289,7 +303,9 @@ private fun FlightCard(ticket: FlightTicket, modifier: Modifier = Modifier, open
 
 // The wallet with the booked flights. It opens a sheet with all of them, and each opens there.
 @Composable
-internal fun YourFlights(all: List<FlightTicket>) {
+internal fun YourFlights(kept: List<FlightTicket>) {
+    // The next flight comes first, and those that are over last.
+    val all = LocalDate.now().let { today -> kept.sortedWith(compareBy<FlightTicket> { it.date < today }.thenBy { it.date }) }
     var listing by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf<FlightTicket?>(null) }
     val plane = rememberVectorPainter(Icons.Default.Flight)

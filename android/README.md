@@ -3,20 +3,20 @@
 Getting around the Maldives, as a native Android app: Maldivian flights (maldivian.aero)
 and RTL's buses and ferries (rtl.mv), from the Transport app.
 
-The app opens on **Book a flight**. The bar at its top leads to the other services, each a page of its
-own: **Bus**, **Ferry** and **Taxi**. The title, pills, route and button travel to their places on a
-sheet over the live map, and back again with **Flights**.
+The app opens on **Flights**. The bar at its top leads to **RTL** and **Taxi**, and the one at the bottom
+(`Home.kt`) to **Logs**, with every ticket on this phone, and **Account**, with saved passengers and
+clearing the airline's cookies. It is laid out like the iOS app.
 
-Bus and Ferry each have their own trip search, tickets, favourites and routes, on that sheet. Swiped
-down it shows only the bar, half way the trip search, and swiped up everything else. A route or stop
-on the map is a smaller sheet: swipe it up for the whole page, or down to close it. **Taxi** is only a
-place for one: no taxi service is connected, and its page says so.
+RTL has buses and ferries on one page, which covers a live map until it is pulled down. Trips go between
+islands (`TravelPlaces.kt`), starting from the one the visitor is on. A search shows the routes on the map,
+with a card for each. Buses are drawn in 3D by `BusPicture.kt`, once for each way they face. **Taxi** only
+says that there are none yet.
 
 Tickets are in a wallet (`Wallet.kt` in `:design`), one for each service. At most two stick
 out of it, and pressing it opens the list of all of them.
 
 Flights started as the port in commit `3e37769`.
-It follows the iOS design up to commit `8b1aeab`, and shares it with RTL through `:design`.
+It follows the iOS design up to commit `24dae82`, and shares it with RTL through `:design`.
 
 ## Flights
 

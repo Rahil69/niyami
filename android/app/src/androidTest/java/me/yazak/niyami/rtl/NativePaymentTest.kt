@@ -28,6 +28,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** What the made up bank asks for. */
+private const val DUE = 10.0
+
 /** Pays for a ticket in the real app, at a stand-in for the bank. RTL's order is answered by [SafeRtl]. */
 @RunWith(AndroidJUnit4::class)
 class NativePaymentTest {
@@ -302,6 +305,38 @@ class NativePaymentTest {
         instrumentation.runOnMainSync { assertEquals(bankPage, model.paymentUrl) }
         waitFor("the web page to close") { activity.window.decorView.webView() == null }
         assertTrue(checkout.card.isValid)
+    }
+
+    private fun orderWithCard(amount: Double) {
+        typeCard()
+        onMain { model.order(TicketOrder("bus-133", "201", 1, "test@example.com"), amount) }
+    }
+
+    @Test fun theCardOfTheTicketPagePaysByItself() {
+        orderWithCard(DUE)
+        waitFor("the channels") { checkout.card.channels != null }
+        onMain { checkout.card.submitChannel("token") }
+        waitFor("the code") { checkout.card.askingCode }
+        onMain { checkout.card.submitCode("1234") }
+        waitFor("the end") { model.paid == true && !checkout.busy }
+        assertEquals(1, sent("bin-lookup"))
+        assertEquals("the card is forgotten", "", checkout.card.number)
+    }
+
+    @Test fun anotherAmountIsNeverPaidByItself() {
+        orderWithCard(DUE + 1)
+        waitFor("the problem") { checkout.problem is PayProblem.OtherAmount }
+        assertEquals(false, checkout.busy)
+        assertEquals(0, sent("bin-lookup"))
+        payThroughTheBanksCheck()
+        waitFor("the end") { model.paid == true && !checkout.busy }
+        assertEquals(1, sent("bin-lookup"))
+    }
+
+    @Test fun aCardIsForgottenWithItsTicketPage() {
+        typeCard()
+        onMain { model.back() }
+        assertEquals("", checkout.card.number)
     }
 }
 
