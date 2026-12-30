@@ -165,36 +165,25 @@ struct SearchView: View {
                     tile(icon: "person.2", value: "\(vm.passengers.total) People")
                 }.buttonStyle(.plain)
                 Button { sheet = .date } label: {
-                    tile(icon: "calendar", value: Self.dateFmt.string(from: vm.departDate))
+                    tile(icon: "calendar",
+                         value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Departure")
                 }.buttonStyle(.plain)
             }
             if vm.tripType == .round {
-                Button { sheet = .returnDate } label: { returnDateBar }
+                HStack(spacing: 12) {
+                    Color.clear.frame(maxWidth: .infinity)
+                    Color.clear.frame(maxWidth: .infinity)
+                    Button { sheet = .returnDate } label: {
+                        tile(icon: "calendar",
+                             value: vm.returnPicked ? Self.dateFmt.string(from: vm.returnDate) : "Return")
+                    }
                     .buttonStyle(.plain)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .frame(maxWidth: .infinity)
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: vm.tripType)
-    }
-
-    /// Shown only for a return trip — pick the date you fly back.
-    private var returnDateBar: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "calendar.badge.clock")
-                .font(.app(18, .light)).foregroundStyle(Theme.inkDim)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Theme.surfaceHi))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Return").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
-                Text(Self.dateFmt.string(from: vm.returnDate))
-                    .font(.app(15, .semibold)).foregroundStyle(Theme.ink)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.inkFaint)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
     }
 
     /// The trip-type toggle: the arrows rotate, and the label slides — the old
@@ -284,8 +273,8 @@ struct SearchView: View {
         case .origin: AirportSheet(title: "From", options: vm.origins) { vm.originCode = $0; sheet = nil }
         case .destination: AirportSheet(title: "To", options: vm.destinations) { vm.destinationCode = $0; sheet = nil }
         case .passengers: PassengersSheet(passengers: $vm.passengers, nationality: $vm.nationality) { sheet = nil }
-        case .date: DateSheet(date: $vm.departDate) { sheet = nil }
-        case .returnDate: DateSheet(date: $vm.returnDate) { sheet = nil }
+        case .date: DateSheet(date: $vm.departDate) { vm.departPicked = true; sheet = nil }
+        case .returnDate: DateSheet(date: $vm.returnDate) { vm.returnPicked = true; sheet = nil }
         }
     }
 
