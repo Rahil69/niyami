@@ -120,6 +120,9 @@ class Network(val area: String, val lines: List<Line>, val places: List<TravelPl
         return both.filter { line -> line.stops.all { Island.at(it.point, area)?.island == from.island } }.ifEmpty { both }
     }
 
+    /** Its routes, starting with the one that stops closest to the visitor. */
+    fun linesFrom(here: LngLat): List<Line> = lines.sortedBy { line -> line.stops.minOf { metres(here, it.point) } }
+
     /** The place the visitor is in, and one that some route goes to from there. */
     fun suggest(here: LngLat, random: Random = Random): Pair<TravelPlace, TravelPlace>? {
         val from = places.minByOrNull { it.distance(here) } ?: return null

@@ -288,7 +288,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                         Tab.TICKETS -> TicketsScreen(model, model::back)
                         else -> {
                             ServiceBar(ServiceTab.RTL, onSelect = choose)
-                            BrowseScreen(model, lines, stops, known, liveFerries.data.orEmpty(), now, sheet = null, search)
+                            BrowseScreen(model, lines, stops, known, here, liveFerries.data.orEmpty(), now, sheet = null, search)
                         }
                     }
                 }
@@ -413,7 +413,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
             when {
                 atHome -> HomeSheet(sheet, arrival::value, status, bar, { bar = it }, choose, model.found != null || model.noRoute, cards, onCovered = { dock = it }) { measured ->
                     saved.SaveableStateProvider("sheet") {
-                        BrowseScreen(model, lines, stops, known, liveFerries.data.orEmpty(), now, sheet, search, settled, measured)
+                        BrowseScreen(model, lines, stops, known, here, liveFerries.data.orEmpty(), now, sheet, search, settled, measured)
                     }
                 }
                 onMap -> Column(

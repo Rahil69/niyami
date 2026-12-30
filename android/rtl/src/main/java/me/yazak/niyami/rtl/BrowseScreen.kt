@@ -84,6 +84,8 @@ import me.yazak.niyami.rtl.domain.title
 import me.yazak.niyami.support.RowDivider
 import me.yazak.niyami.support.Theme
 import me.yazak.niyami.support.BOTTOM_BAR
+import me.yazak.niyami.rtl.domain.LngLat
+import kotlin.math.roundToInt
 import me.yazak.niyami.rtl.domain.Network
 import me.yazak.niyami.rtl.domain.Now
 import androidx.compose.foundation.background
@@ -105,7 +107,9 @@ fun BrowseScreen(
     model: RtlModel,
     lines: Loaded<List<Line>>,
     stops: List<Stop>,
+    /** Nearest first, to [here] if that is known. */
     networks: List<Network>,
+    here: LngLat?,
     liveFerries: List<LiveFerry>,
     now: Now,
     sheet: SheetState?,
@@ -114,6 +118,12 @@ fun BrowseScreen(
     settled: Boolean = true,
     onMeasured: (head: Int?, places: Int?) -> Unit = { _, _ -> },
 ) {
+    var elsewhere by rememberSaveable { mutableStateOf(false) }
+    // The buses that can be reached from here. In steps of a kilometre, so that they keep their order on a walk.
+    val step = here?.let { (it.lat * 100).roundToInt() to (it.lng * 100).roundToInt() }
+    val near = remember(networks.firstOrNull()?.lines, step) {
+        here?.takeIf { model.mode == Mode.BUSES }?.let { networks.firstOrNull()?.linesFrom(it) }.orEmpty()
+    }
     var searching by rememberSaveable { mutableStateOf(model.search.isNotEmpty()) }
     fun search(on: Boolean) {
         searching = on
@@ -158,7 +168,7 @@ fun BrowseScreen(
                 item(key = "options") { TripOptions(model, now, Modifier.fades().padding(horizontal = Theme.gutter), onSearch) }
                 if (settled) {
                     item(key = "tickets") { YourTickets(model, Modifier.fades()) }
-                    routes(model, all, liveFerries) { search(true) }
+                    routes(model, all, near, liveFerries, elsewhere, { elsewhere = !elsewhere }) { search(true) }
                     item { Credit() }
                 }
             }
@@ -219,7 +229,15 @@ internal fun Service.isIn(mode: Mode) = mode != Mode.TAXIS && (this == Service.B
 
 internal fun Line.isIn(mode: Mode) = service.isIn(mode)
 
-private fun LazyListScope.routes(model: RtlModel, all: List<Line>, liveFerries: List<LiveFerry>, onSearch: () -> Unit) {
+private fun LazyListScope.routes(
+    model: RtlModel,
+    all: List<Line>,
+    near: List<Line>,
+    liveFerries: List<LiveFerry>,
+    elsewhere: Boolean,
+    onElsewhere: () -> Unit,
+    onSearch: () -> Unit,
+) {
     val saved = model.savedLines.mapNotNull { id -> all.find { it.id == id && it.isIn(model.mode) } }
     if (saved.isNotEmpty()) {
         item(key = "saved") { SectionTitle(stringResource(R.string.favourites)) }
@@ -239,11 +257,29 @@ private fun LazyListScope.routes(model: RtlModel, all: List<Line>, liveFerries: 
     }
     item(key = "routes") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle(stringResource(if (model.mode == Mode.BUSES) R.string.bus_routes else R.string.ferry_routes), Modifier.weight(1f))
+            SectionTitle(
+                stringResource(if (near.isNotEmpty()) R.string.near_routes else if (model.mode == Mode.BUSES) R.string.bus_routes else R.string.ferry_routes),
+                Modifier.weight(1f),
+            )
             IconButton(onSearch, Modifier.padding(top = 12.dp, end = 12.dp)) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
         }
     }
-    for ((area, lines) in all.filter { it.isIn(model.mode) }.groupBy { it.area }) {
+    if (near.isNotEmpty()) {
+        lineCard(near, "near", model::open, book = true)
+        item(key = "elsewhere") {
+            Spacer(Modifier.height(10.dp))
+            val state = stringResource(if (elsewhere) R.string.open else R.string.closed)
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.other_routes), style = Theme.sans(16, FontWeight.SemiBold)) },
+                modifier = Modifier.cardRow(first = true, last = true).clickable(onClick = onElsewhere).semantics { stateDescription = state },
+                trailingContent = { Icon(if (elsewhere) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) },
+                colors = PlainItem,
+            )
+        }
+        if (!elsewhere) return
+    }
+    val shown = near.map { it.id }.toSet()
+    for ((area, lines) in all.filter { it.isIn(model.mode) && it.id !in shown }.groupBy { it.area }) {
         val open = model.openAreas[model.mode] == area
         item(key = "area $area") {
             Spacer(Modifier.height(10.dp))
