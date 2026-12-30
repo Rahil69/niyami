@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// App root: opens on Maldivian flight search; the top bar switches services.
+/// App root: opens on the Home hub; the bottom bar switches to Logs / Account.
 struct ContentView: View {
     var body: some View {
         RootView()

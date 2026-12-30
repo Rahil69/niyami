@@ -261,16 +261,15 @@ struct SearchView: View {
 
     private var wallet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Your tickets").font(.app(20, .bold)).foregroundStyle(Theme.ink)
-            if tickets.tickets.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "ticket").font(.app(28)).foregroundStyle(Theme.inkFaint)
-                    Text("No tickets yet").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
-                    Text("Your booked flights appear here.").font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Wallet").font(.app(20, .bold)).foregroundStyle(Theme.ink)
+                Spacer()
+                if !tickets.tickets.isEmpty {
+                    Text("\(tickets.tickets.count) active").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 32)
-                .background(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.surface))
+            }
+            if tickets.tickets.isEmpty {
+                emptyWallet
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
@@ -278,10 +277,26 @@ struct SearchView: View {
                             WalletCard(ticket: t) { selectedTicket = t }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
                 .scrollClipDisabled()
             }
         }
+    }
+
+    private var emptyWallet: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "ticket").font(.app(30)).foregroundStyle(Theme.accent.opacity(0.55))
+            Text("Your wallet is empty").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
+            Text("Tickets you book — flights, bus and ferry — show up here, ready to scan.")
+                .font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
+                .multilineTextAlignment(.center).frame(maxWidth: 260)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 34)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.surface)
+                .overlay(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).strokeBorder(Theme.line, lineWidth: 1))
+        )
     }
 
     private var canSearch: Bool {
@@ -343,46 +358,86 @@ private struct WalletCard: View {
 
     var body: some View {
         Button(action: tap) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text(ticket.airline).font(.app(14, .semibold))
-                    Spacer()
-                    Image(systemName: "airplane").font(.app(14))
-                }
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ticket.origin).font(.app(24, .bold))
-                        Text(ticket.cityFrom).font(.app(11, .medium)).foregroundStyle(.white.opacity(0.75))
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "airplane.departure").font(.app(13, .semibold))
+                            Text(ticket.airline).font(.app(13, .semibold))
+                        }
+                        Spacer()
+                        Text("ACTIVE").font(.app(9, .bold)).tracking(0.5)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Capsule().fill(.white.opacity(0.22)))
                     }
-                    Spacer()
-                    Image(systemName: "airplane").font(.app(13)).foregroundStyle(.white.opacity(0.8))
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(ticket.destination).font(.app(24, .bold))
-                        Text(ticket.cityTo).font(.app(11, .medium)).foregroundStyle(.white.opacity(0.75))
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(ticket.origin).font(.app(30, .bold))
+                            Text(ticket.cityFrom).font(.app(11, .medium)).foregroundStyle(.white.opacity(0.8))
+                        }
+                        Spacer(minLength: 10)
+                        ZStack {
+                            WalletDash().stroke(style: .init(lineWidth: 1, dash: [4, 4]))
+                                .foregroundStyle(.white.opacity(0.45)).frame(height: 1)
+                            Image(systemName: "airplane").font(.app(13)).foregroundStyle(.white)
+                        }
+                        .frame(width: 58)
+                        Spacer(minLength: 10)
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(ticket.destination).font(.app(30, .bold))
+                            Text(ticket.cityTo).font(.app(11, .medium)).foregroundStyle(.white.opacity(0.8))
+                        }
                     }
                 }
+                .padding(18)
+
+                notchRow
+
                 HStack {
-                    walletField("Date", ticket.dateText)
+                    field("Date", ticket.dateText)
                     Spacer()
-                    walletField("Ref", ticket.reference, align: .trailing)
+                    field("Booking", ticket.reference, align: .trailing)
                 }
+                .padding(.horizontal, 18).padding(.vertical, 14)
             }
             .foregroundStyle(.white)
-            .padding(18)
-            .frame(width: 290, alignment: .leading)
+            .frame(width: 300, alignment: .leading)
             .background(LinearGradient(colors: [Theme.accentSoft1, Theme.accentSoft2],
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    private func walletField(_ label: String, _ value: String, align: HorizontalAlignment = .leading) -> some View {
+    private var notchRow: some View {
+        ZStack {
+            WalletDash().stroke(style: .init(lineWidth: 1.5, dash: [5, 5]))
+                .foregroundStyle(.white.opacity(0.5)).frame(height: 1)
+                .padding(.horizontal, 16)
+            HStack {
+                Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: -9)
+                Spacer()
+                Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: 9)
+            }
+        }
+        .frame(height: 18)
+    }
+
+    private func field(_ label: String, _ value: String, align: HorizontalAlignment = .leading) -> some View {
         VStack(alignment: align, spacing: 2) {
-            Text(label).font(.app(10, .medium)).foregroundStyle(.white.opacity(0.7))
+            Text(label).font(.app(9, .medium)).foregroundStyle(.white.opacity(0.7)).tracking(0.3)
             Text(value).font(.app(13, .semibold))
         }
+    }
+}
+
+/// A horizontal line, for the wallet card's dashed perforation.
+private struct WalletDash: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return p
     }
 }
 
