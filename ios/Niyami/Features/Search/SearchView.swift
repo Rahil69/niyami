@@ -314,7 +314,7 @@ struct SearchView: View {
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d MMM yyyy"; return f
+        let f = DateFormatter(); f.dateFormat = "d-M-yy"; return f
     }()
 }
 
