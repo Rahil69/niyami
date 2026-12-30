@@ -22,17 +22,9 @@ struct SearchView: View {
                 NiyamiHeader {
                     Menu {
                         Button { Task { await vm.resetBrowser() } } label: {
-                            Label("Reset browser (clear cookies)", systemImage: "arrow.clockwise")
+                            Label("Reset browser (clear cookies)", systemImage: "trash")
                         }
-                        if BookingViewModel.nativeExperimentEnabled {
-                            Button { Task { await vm.runNativeProbe() } } label: {
-                                Label("Run native probe (experiment)", systemImage: "flask")
-                            }
-                            Toggle(isOn: $vm.useNativeEngine) {
-                                Label("Native engine (fare + passenger)", systemImage: "bolt")
-                            }
-                        }
-                    } label: { HeaderCircle(system: "ellipsis") }
+                    } label: { HeaderCircle(system: "trash") }
                 }
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
@@ -70,7 +62,7 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, Theme.Metric.gutter)
                 .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.bottom, 104)
             }
         }
         .sheet(item: $sheet) { sheetContent($0) }
