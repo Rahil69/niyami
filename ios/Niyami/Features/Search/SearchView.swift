@@ -286,17 +286,18 @@ struct SearchView: View {
 
     private var emptyWallet: some View {
         VStack(spacing: 10) {
-            Image(systemName: "ticket").font(.app(30)).foregroundStyle(Theme.accent.opacity(0.55))
-            Text("Your wallet is empty").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
-            Text("Tickets you book — flights, bus and ferry — show up here, ready to scan.")
-                .font(.niyamiCaption).foregroundStyle(Theme.inkFaint)
+            Image(systemName: "ticket.fill").font(.app(30)).foregroundStyle(.white.opacity(0.95))
+            Text("Your wallet is empty").font(.app(16, .bold)).foregroundStyle(.white)
+            Text("Tickets you book — flights, bus and ferry — land here, ready to scan.")
+                .font(.niyamiCaption).foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(.center).frame(maxWidth: 260)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 34)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.surface)
-                .overlay(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).strokeBorder(Theme.line, lineWidth: 1))
-        )
+        .frame(maxWidth: .infinity).padding(.vertical, 44)
+        .background(LinearGradient(colors: [Theme.accentSoft1, Theme.accentSoft2],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+        .overlay(alignment: .leading) { Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: -9) }
+        .overlay(alignment: .trailing) { Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: 9) }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     private var canSearch: Bool {
