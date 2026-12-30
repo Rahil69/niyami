@@ -36,8 +36,6 @@ protocol RtlTransport: Sendable {
     func tickets(_ lineId: String) async throws -> Tickets
     /// Places a REAL order with RTL and returns its BML payment link. Never retried.
     func buy(_ order: TicketOrder) async throws -> PlacedOrder
-    /// Live bus positions for several routes at once (best effort; empty on failure).
-    func liveBuses(_ lineIds: [String]) async -> [String: [Vehicle]]
 }
 
 actor RtlClient: RtlTransport {
@@ -123,6 +121,8 @@ actor RtlClient: RtlTransport {
 
     func liveLine(_ id: String) async throws -> LiveLine {
         let line = try await findLine(id)
+        // Only buses report where they are; the same code asked there is another route.
+        guard line.service == .bus else { return LiveLine(vehicles: [], arrivals: []) }
         let body = ["routeCode": line.code]
         async let vehiclesTask = positions(body: body)
         async let arrivalsTask = arrivals(body: body)
@@ -159,10 +159,17 @@ actor RtlClient: RtlTransport {
         return StopBoard(stop: stop, calls: calls)
     }
 
+    /// Buses and ferries are sold the same way at different addresses.
+    private static func checkout(_ service: RtlService) -> (products: String, book: String, pay: String) {
+        service == .bus
+            ? ("/v1/bus/productdetails", "/v2/bus/bookticket", "/v2/bus/payment")
+            : ("/v1/vessel/productdetails", "/v1/vessel/bookticket", "/v1/vessel/payment")
+    }
+
     func tickets(_ lineId: String) async throws -> Tickets {
         let line = try await findLine(lineId)
         let body: [String: Any] = ["routeCode": line.code, "deviceType": 1]
-        guard let obj = try await request("/v1/bus/productdetails", body: body) as? [String: Any] else {
+        guard let obj = try await request(Self.checkout(line.service).products, body: body) as? [String: Any] else {
             throw TransportError.unexpected
         }
         return RtlReply.tickets(obj)
@@ -170,6 +177,7 @@ actor RtlClient: RtlTransport {
 
     func buy(_ order: TicketOrder) async throws -> PlacedOrder {
         let line = try await findLine(order.lineId)
+        let checkout = Self.checkout(line.service)
         var booking: [String: Any] = [
             "routeCode": line.code, "productCode": order.ticketType,
             "ticketCount": order.count, "email": order.email, "deviceType": 1,
@@ -178,29 +186,14 @@ actor RtlClient: RtlTransport {
             booking["sourceCode"] = from
             booking["destinationCode"] = to
         }
-        guard let b = try await request("/v2/bus/bookticket", body: booking) as? [String: Any],
+        guard let b = try await request(checkout.book, body: booking) as? [String: Any],
               let rawId = RtlReply.bookingId(b) else { throw TransportError.unexpected }
 
         // A new card that isn't saved — what RTL's site sends for a guest.
         let payment: [String: Any] = ["bookingId": rawId, "tokenize": 0, "cardId": NSNull(), "paymentType": 1]
-        guard let p = try await request("/v2/bus/payment", body: payment) as? [String: Any],
+        guard let p = try await request(checkout.pay, body: payment) as? [String: Any],
               let url = RtlReply.paymentURL(p) else { throw TransportError.unexpected }
 
         return PlacedOrder(bookingId: RtlReply.stringValue(rawId), paymentURL: url)
-    }
-
-    func liveBuses(_ lineIds: [String]) async -> [String: [Vehicle]] {
-        let lines = ((try? await busLines()) ?? []).filter { lineIds.contains($0.id) }
-        return await withTaskGroup(of: (String, [Vehicle]).self) { group in
-            for line in lines {
-                group.addTask {
-                    let v = (try? await self.positions(body: ["routeCode": line.code])) ?? []
-                    return (line.id, v)
-                }
-            }
-            var out: [String: [Vehicle]] = [:]
-            for await (id, vehicles) in group where !vehicles.isEmpty { out[id] = vehicles }
-            return out
-        }
     }
 }

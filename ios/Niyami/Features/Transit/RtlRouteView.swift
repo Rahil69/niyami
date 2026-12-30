@@ -34,7 +34,7 @@ struct RtlRouteView: View {
         .toolbar {
             if detail != nil {
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: TransitDestination.ticket(lineId)) {
+                    NavigationLink(value: TransitDestination.ticket(TicketRequest(lineId: lineId))) {
                         Label("Buy", systemImage: "ticket")
                     }
                 }
@@ -58,8 +58,7 @@ struct RtlRouteView: View {
                 center: centerOf(points),
                 zoom: fitZoom(points),
                 vehicles: live.vehicles.map {
-                    VehiclePin(id: $0.id, coordinate: $0.point.coordinate, color: ui,
-                               isNearest: false, systemImage: "bus.fill")
+                    VehiclePin(id: $0.id, coordinate: $0.point.coordinate, color: ui)
                 },
                 stops: detail.line.stops.map { StopPin(id: $0.id, coordinate: $0.point.coordinate, color: ui) },
                 pathSegments: detail.path.segments.map { $0.map(\.coordinate) },

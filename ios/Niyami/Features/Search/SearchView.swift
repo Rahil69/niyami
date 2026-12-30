@@ -67,65 +67,13 @@ struct SearchView: View {
     }
 
     private var routeCard: some View {
-        ZStack {
-            routeLines
-
-            HStack(spacing: 0) {
-                codeGroup("From", vm.originCode, align: .leading) { sheet = .origin }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: 108)
-                codeGroup("From", vm.destinationCode, align: .trailing) { sheet = .destination }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-
-            Button {
-                let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.app(15, .regular)).foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(Theme.accent))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.vertical, 18)
-    }
-
-    /// Gray flight path: a dashed arc with a solid line beneath, both fading out
-    /// before they reach the letter tiles.
-    private var routeLines: some View {
-        ZStack {
-            RouteArc()
-                .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-                .foregroundStyle(Theme.inkFaint)
-            RouteArc()
-                .stroke(lineWidth: 1.5)
-                .foregroundStyle(Theme.inkFaint.opacity(0.7))
-                .offset(y: 8)
-        }
-        .frame(width: 140, height: 22)
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .black, location: 0.24),
-                .init(color: .black, location: 0.76),
-                .init(color: .clear, location: 1)
-            ], startPoint: .leading, endPoint: .trailing)
+        RouteCard(
+            from: .init(label: "From", code: vm.originCode, name: cityName(vm.originCode)),
+            to: .init(label: "From", code: vm.destinationCode, name: cityName(vm.destinationCode)),
+            onFrom: { sheet = .origin },
+            onTo: { sheet = .destination },
+            onSwap: { let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o }
         )
-    }
-
-    private func codeGroup(_ label: String, _ code: String, align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(alignment: align, spacing: 8) {
-                Text(label).font(.app(13, .medium)).foregroundStyle(Theme.inkDim)
-                letterTiles(code)
-                let city = cityName(code)
-                if !city.isEmpty {
-                    Text(city).font(.app(14, .medium)).foregroundStyle(Theme.inkDim).lineLimit(1)
-                }
-            }
-        }
-        .buttonStyle(.plain)
     }
 
     /// The airport's place name under the code: "Malé (MLE)" → "Malé",
@@ -138,19 +86,6 @@ struct SearchView: View {
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasSuffix(" City") { s = String(s.dropLast(5)).trimmingCharacters(in: .whitespaces) }
         return s
-    }
-
-    private func letterTiles(_ code: String) -> some View {
-        let chars = Array(code.uppercased().prefix(3))
-        return HStack(spacing: 5) {
-            ForEach(0..<3, id: \.self) { i in
-                Text(i < chars.count ? String(chars[i]) : "–")
-                    .font(.app(22, .semibold))
-                    .foregroundStyle(i < chars.count ? Theme.ink : Theme.inkFaint)
-                    .frame(width: 30, height: 44)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface))
-            }
-        }
     }
 
     private var optionTiles: some View {

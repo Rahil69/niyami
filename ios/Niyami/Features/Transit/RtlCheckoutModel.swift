@@ -8,15 +8,23 @@
 import SwiftUI
 import Observation
 
-/// Drives one RTL bus-ticket purchase: pick a ticket, place a real order, then
-/// pay by card **natively** through Bank of Maldives — the same `BmlCardPayClient`
+/// The trip a search settled on, as the ticket page needs it.
+struct TicketRequest: Hashable {
+    let lineId: String
+    var from = ""
+    var to = ""
+    var count = 1
+    var isReturn = false
+}
+
+/// Drives one RTL bus or ferry ticket purchase: place a real order and pay it
+/// by card **natively** through Bank of Maldives — the same `BmlCardPayClient`
 /// the Maldivian flight payment uses. No webview.
 @MainActor
 @Observable
 final class RtlCheckoutModel {
-    enum Phase: Equatable { case choosing, paying, done }
-
-    let lineId: String
+    private let request: TicketRequest
+    private var lineId: String { request.lineId }
     private let store = RtlStore.shared
     private let bank = BmlCardPayClient()
 
@@ -32,10 +40,12 @@ final class RtlCheckoutModel {
     var toCode: String?
 
     // Flow
-    var phase: Phase = .choosing
+    private(set) var isPaid = false
     var busy = false
     var error: String?
     private(set) var reference: String?
+    /// The order RTL is holding. Once there is one it's paid, never placed again.
+    private var placed: PlacedOrder?
 
     // Payment
     private(set) var payPage: BmlCardPayClient.PayPage?
@@ -50,7 +60,16 @@ final class RtlCheckoutModel {
     private var channelCont: CheckedContinuation<String?, Never>?
     private var otpCont: CheckedContinuation<String?, Never>?
 
-    init(lineId: String) { self.lineId = lineId }
+    init(_ request: TicketRequest) {
+        self.request = request
+        count = request.count
+        email = UserDefaults.standard.string(forKey: Self.emailKey)
+            ?? PassengerStore.shared.passengers.first { !$0.email.isEmpty }?.email ?? ""
+        // The search usually has these already, so the page opens complete.
+        if let known = store.knownTickets(request.lineId) { use(known) }
+    }
+
+    private static let emailKey = "rtl.ticketEmail"
 
     // MARK: - Derived
 
@@ -68,68 +87,72 @@ final class RtlCheckoutModel {
 
     var total: Double? { unitFare.map { $0 * Double(count) } }
 
-    var canOrder: Bool {
-        selectedType != nil && Self.isEmail(email) && (1...maxTickets).contains(count)
-            && (!isDistance || unitFare != nil)
+    /// What the button says: the bank's figure once it has one.
+    var amount: Double? { payPage?.amount ?? total }
+
+    var isOrdered: Bool { placed != nil }
+
+    /// Island-priced, but the search's places aren't among RTL's: ask.
+    private(set) var needsJourney = false
+
+    /// A return was asked for and RTL has none on this route.
+    var lacksReturn: Bool {
+        request.isReturn && !(tickets?.types.contains { Self.isReturn($0) } ?? true)
     }
 
-    var cardFormValid: Bool { buildCard() != nil }
+    var canPay: Bool {
+        !busy && selectedType != nil && total != nil && Self.isEmail(email)
+            && (1...maxTickets).contains(count) && buildCard() != nil
+    }
 
     // MARK: - Load
 
     func load() async {
         loadError = nil
         do {
-            await store.loadIfNeeded()
-            line = store.busLines.first { $0.id == lineId }
-            let t = try await store.tickets(lineId)
-            tickets = t
-            selectedCode = t.types.first?.code
+            use(try await store.tickets(lineId))
         } catch {
             loadError = (error as? TransportError)?.errorDescription ?? "Couldn't load tickets for this route."
         }
     }
 
-    // MARK: - Order + pay
-
-    /// Places the REAL order and opens its BML payment page. Called only after the
-    /// user confirms.
-    func placeOrderAndPay() async {
-        guard let type = selectedType else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            let order = TicketOrder(
-                lineId: lineId, ticketType: type.code, count: count, email: email.trimmed,
-                from: isDistance ? fromCode : nil, to: isDistance ? toCode : nil
-            )
-            let placed = try await store.buy(order)
-            reference = placed.bookingId
-            guard let id = BmlCardPayClient.transactionId(from: placed.paymentURL) else {
-                error = "Your order was placed, but the payment page couldn't be opened. It's released if unpaid."
-                return
-            }
-            switch await bank.fetchPayPage(transactionId: id) {
-            case .ready(let page):
-                payPage = page
-                phase = .paying
-            case .blocked:
-                error = "The bank's page needs a browser right now. Your unpaid order is released shortly."
-            case .error(let message):
-                error = message
-            }
-        } catch {
-            self.error = (error as? TransportError)?.errorDescription ?? "Couldn't place the order."
-        }
+    private func use(_ found: Tickets) {
+        line = (store.busLines + store.ferries).first { $0.id == lineId }
+        tickets = found
+        let single = found.types.first { $0.name.lowercased().contains("single") }
+        let wanted = request.isReturn ? found.types.first(where: Self.isReturn) ?? single : single
+        selectedCode = (wanted ?? found.types.first)?.code
+        count = min(max(count, 1), maxTickets)
+        let code = { (name: String) in self.places.first { Island.key($0.name) == Island.key(name) }?.code }
+        fromCode = code(request.from)
+        toCode = code(request.to)
+        needsJourney = isDistance && (fromCode == nil || toCode == nil)
     }
 
-    func payByCard() async {
-        guard let page = payPage, let card = buildCard() else { return }
+    private static func isReturn(_ type: TicketType) -> Bool { type.name.lowercased().contains("return") }
+
+    // MARK: - Order + pay
+
+    /// Places the REAL order, then pays it. Only ever called from the Pay button.
+    /// Trying again after a failure pays the same order rather than placing another.
+    func pay() async {
+        guard canPay, let card = buildCard() else { return }
         busy = true
         defer { busy = false }
+
+        if payPage == nil {
+            guard let page = await openOrder() else { return }
+            payPage = page
+            // Never charge a figure that wasn't on the button.
+            if let total, abs(page.amount - total) > 0.005 {
+                error = "The bank is asking for \(page.currency) \(page.amount.clean), not MVR \(total.clean). Press Pay again if that's all right."
+                return
+            }
+        }
+        guard let page = payPage else { return }
         switch await bank.pay(page: page, card: card, delegate: self) {
         case .success:
-            phase = .done
+            isPaid = true
         case .failure(let message):
             error = message
         case .cloudflareBlocked:
@@ -137,6 +160,37 @@ final class RtlCheckoutModel {
         case .cancelled:
             break
         }
+    }
+
+    private func openOrder() async -> BmlCardPayClient.PayPage? {
+        if placed == nil {
+            guard let type = selectedType else { return nil }
+            UserDefaults.standard.set(email.trimmed, forKey: Self.emailKey)
+            do {
+                let order = try await store.buy(TicketOrder(
+                    lineId: lineId, ticketType: type.code, count: count, email: email.trimmed,
+                    from: isDistance ? fromCode : nil, to: isDistance ? toCode : nil
+                ))
+                placed = order
+                reference = order.bookingId
+            } catch {
+                self.error = (error as? TransportError)?.errorDescription ?? "Couldn't place the order."
+                return nil
+            }
+        }
+        guard let placed, let id = BmlCardPayClient.transactionId(from: placed.paymentURL) else {
+            error = "Your order was placed, but the payment page couldn't be opened. It's released if unpaid."
+            return nil
+        }
+        switch await bank.fetchPayPage(transactionId: id) {
+        case .ready(let page):
+            return page
+        case .blocked:
+            error = "The bank's page needs a browser right now. Your unpaid order is released shortly."
+        case .error(let message):
+            error = message
+        }
+        return nil
     }
 
     func submitChannel(_ value: String?) {

@@ -8,43 +8,56 @@
 import SwiftUI
 import CoreLocation
 
-enum RtlMode: String, CaseIterable { case bus, ferry }
+enum RtlMode: String, CaseIterable {
+    case bus, ferry
+    var searchTitle: String { self == .bus ? "Search Buses" : "Search Ferries" }
+}
 
 /// Where the RTL stack can push.
 enum TransitDestination: Hashable {
     case line(String)
     case stop(String)
-    case ticket(String)
+    case ticket(TicketRequest)
 }
 
-/// Greater Malé — the fallback centre when there's no location yet.
+/// Greater Malé — what the map shows when there's no location yet.
 let maleCenter = CLLocationCoordinate2D(latitude: 4.2105, longitude: 73.5215)
+/// Malé itself — where trips start from when there's no location.
+let maleCity = CLLocationCoordinate2D(latitude: 4.1755, longitude: 73.5093)
 
-/// RTL hub. Styled like the Maldivian search page — the niyami header, the
-/// service bar, then a Bus / Ferry switch, then cards on the canvas with the
-/// live map revealed on scroll.
+/// RTL hub. The Maldivian search page for buses — and for ferries, with a
+/// Bus / Ferry switch, wherever ferries run near you. The page is a card over a
+/// full-screen map: pull it down from the top to see the map.
 struct RtlHubView: View {
     @Binding var service: ServiceTab
-    @State private var mode: RtlMode = .bus
+    @Binding var mapOpen: Bool
+    @State private var picked: RtlMode = .bus
+    @State private var store = RtlStore.shared
+    @State private var location = LocationProvider.shared
+
+    /// Without permission everything falls back to Greater Malé, which has them.
+    private var hasFerries: Bool {
+        if let here = location.coordinate { return store.hasFerries(near: here) }
+        return location.denied && !store.ferries.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 10) {
-                ServiceTabBar(selection: $service)
-                    .padding(.horizontal, Theme.Metric.gutter)
-                    .padding(.top, 8)
-                RtlModePicker(mode: $mode)
-                    .padding(.horizontal, Theme.Metric.gutter)
-                if mode == .bus { BusLanding() } else { FerryLanding() }
-            }
-            .background(SeaBackground())
-            .navigationDestination(for: TransitDestination.self) { dest in
-                switch dest {
-                case .line(let id): RtlRouteView(lineId: id)
-                case .stop(let id): RtlStopView(stopId: id)
-                case .ticket(let id): RtlTicketView(lineId: id)
+            RtlLanding(service: $service, picked: $picked, mapOpen: $mapOpen, hasFerries: hasFerries)
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: TransitDestination.self) { dest in
+                    switch dest {
+                    case .line(let id): RtlRouteView(lineId: id)
+                    case .stop(let id): RtlStopView(stopId: id)
+                    case .ticket(let order): RtlTicketView(order: order)
+                    }
                 }
-            }
+        }
+        .task {
+            location.start()
+            async let buses: Void = store.loadIfNeeded()
+            async let ferries: Void = store.loadFerriesIfNeeded()
+            _ = await (buses, ferries)
         }
     }
 }
@@ -79,100 +92,159 @@ struct RtlModePicker: View {
     }
 }
 
-// MARK: - Bus landing — mirrors the Maldivian flight home
+// MARK: - Landing — bus or ferry, mirrors the Maldivian flight home
 
 enum RtlTrip { case single, round }
 
-private struct BusLanding: View {
+private struct RtlLanding: View {
+    @Binding var service: ServiceTab
+    @Binding var picked: RtlMode
+    @Binding var mapOpen: Bool
+    let hasFerries: Bool
+
     @State private var store = RtlStore.shared
     @State private var location = LocationProvider.shared
     @State private var wallet = TicketStore.shared
 
-    @State private var fromStop: Stop?
-    @State private var toStop: Stop?
+    /// Everywhere From / To can be, given where you are.
+    @State private var places: [TravelPlace] = []
+    @State private var from: TravelPlace?
+    @State private var to: TravelPlace?
     @State private var trip: RtlTrip = .single
     @State private var count = 1
-    @State private var date = Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
-    @State private var datePicked = false
+    /// Nil until a day is picked, which means today — whatever day that is by then.
+    @State private var date: Date?
+    /// The routes found, and the one being shown.
+    @State private var found: [TransitLine] = []
     @State private var searched: TransitLine?
+    @State private var following: String?
     @State private var searchedDetail: LineDetail?
+    @State private var searching = false
+    /// What each route found last said about its buses.
+    @State private var live: [String: LiveLine] = [:]
+    /// Where the map was last sent; nil follows the traveller.
+    @State private var focus: CLLocationCoordinate2D?
+    @State private var focusCount = 0
     @State private var noRoute = false
+    /// The traveller chose the stops, so the suggested ones stay out of the way.
+    @State private var stopsPicked = false
+    /// What the current suggestion was made for, so coming back doesn't redo it.
+    @State private var suggestedFor: [String] = []
+    @State private var progress = MapCardProgress()
     @State private var selectedTicket: Ticket?
     @State private var sheet: Sheet?
 
     enum Sheet: Int, Identifiable { case from, to, passengers, date; var id: Int { rawValue } }
 
+    private var mode: RtlMode { hasFerries ? picked : .bus }
     private var userCoord: CLLocationCoordinate2D? { location.coordinate }
-    private var stops: [Stop] { RtlReply.stops(of: store.busLines).sorted { $0.name < $1.name } }
-    private var canSearch: Bool { fromStop != nil && toStop != nil }
+    private var here: LngLat { (userCoord ?? maleCity).lngLat }
+    private var buses: [Vehicle] { searched.flatMap { live[$0.id]?.vehicles } ?? [] }
+    private var canSearch: Bool { from != nil && to != nil }
+
+    /// The bottom bar floats over the last stretch of the card.
+    private static let bottomBar: CGFloat = 138
+    /// Pulled down, the card still shows From / To, and the switch if there is one.
+    private var peek: CGFloat { hasFerries ? 220 : 168 }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                routeCard
-                optionTiles
-                searchButton
-                WalletStack(tickets: wallet.tickets.sorted { $0.date < $1.date }) { selectedTicket = $0 }
-                    .padding(.top, 4)
-                mapSection
+        ZStack(alignment: .top) {
+            mapView.ignoresSafeArea()
+            foundRoutes
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, peek + 14)
+                .ignoresSafeArea(edges: .bottom)
+            VStack(spacing: 0) {
+                ServiceTabBar(selection: $service, overMap: true)
+                    .padding(.horizontal, Theme.Metric.gutter)
+                    .padding(.top, 8).padding(.bottom, 4)
+                    .background(HeaderCover(progress: progress))
+                MapCard(isOpen: $mapOpen, peek: peek, progress: progress) { page }
+                    .ignoresSafeArea(edges: .bottom)
             }
-            .padding(.horizontal, Theme.Metric.gutter)
-            .padding(.top, 6)
-            .padding(.bottom, 104)
         }
         .sheet(item: $sheet) { sheetContent($0) }
         .sheet(item: $selectedTicket) { TicketSheet(ticket: $0) }
-        .task { location.start(); await store.loadIfNeeded() }
+        .task(id: suggestionKey) { await suggestStops() }
         .task(id: searched?.id) { await loadSearched() }
+        .task(id: mapOpen ? searched?.id : nil) { await followBuses() }
+        .onChange(of: [from?.id, to?.id]) { tripChanged() }
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 0) {
+                grabber
+                if hasFerries { RtlModePicker(mode: $picked) }
+            }
+            routeCard
+            optionTiles.padding(.top, -8)
+            searchButton
+            if noRoute {
+                Text("No direct route between these places")
+                    .font(.niyamiCaption).foregroundStyle(Theme.inkDim)
+                    .frame(maxWidth: .infinity)
+            }
+            WalletStack(tickets: wallet.tickets.sorted { $0.date < $1.date }) { selectedTicket = $0 }
+                .padding(.top, 12)
+        }
+        .padding(.horizontal, Theme.Metric.gutter)
+        .padding(.bottom, Self.bottomBar)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var grabber: some View {
+        Button { mapOpen.toggle() } label: {
+            Capsule().fill(Theme.inkFaint.opacity(0.7)).frame(width: 36, height: 5)
+                .frame(maxWidth: .infinity).frame(height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mapOpen ? "Hide map" : "Show map")
     }
 
     // MARK: Route card (From -> To)
 
     private var routeCard: some View {
-        ZStack {
-            RouteArc()
-                .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-                .foregroundStyle(Theme.inkFaint)
-                .frame(width: 108, height: 22)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.24),
-                                             .init(color: .black, location: 0.76), .init(color: .clear, location: 1)],
-                                     startPoint: .leading, endPoint: .trailing))
-
-            HStack(spacing: 0) {
-                placeGroup("From", fromStop?.name, .leading) { sheet = .from }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: 96)
-                placeGroup("To", toStop?.name, .trailing) { sheet = .to }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-
-            Button {
-                let f = fromStop; fromStop = toStop; toStop = f
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.app(16, .semibold)).foregroundStyle(.white)
-                    .frame(width: 48, height: 48).background(Circle().fill(Theme.accent))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.vertical, 12)
+        RouteCard(
+            from: .init(label: "From", code: from?.code ?? "", name: from?.name ?? "", showsName: false),
+            to: .init(label: "To", code: to?.code ?? "", name: to?.name ?? "", showsName: false),
+            onFrom: { sheet = .from },
+            onTo: { sheet = .to },
+            onSwap: { let f = from; from = to; to = f; stopsPicked = true }
+        )
     }
 
-    private func placeGroup(_ label: String, _ name: String?, _ align: HorizontalAlignment, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(alignment: align, spacing: 8) {
-                Text(label).font(.app(13, .medium)).foregroundStyle(Theme.inkDim)
-                    .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
-                Text(name ?? "Select")
-                    .font(.app(15, .semibold))
-                    .foregroundStyle(name == nil ? Theme.inkFaint : Theme.ink)
-                    .lineLimit(2).multilineTextAlignment(align == .leading ? .leading : .trailing)
-                    .frame(maxWidth: .infinity, minHeight: 42, alignment: align == .leading ? .topLeading : .topTrailing)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
-            }
+    // MARK: Suggested stops
+
+    /// What the places depend on; looked at again when any of it changes. Location
+    /// counts in steps of about 100 m.
+    private var suggestionKey: [String] {
+        let here = userCoord.map { String(format: "%.3f,%.3f", $0.latitude, $0.longitude) } ?? ""
+        return [mode.rawValue, "\(store.lines(mode).count)", here, location.denied ? "denied" : ""]
+    }
+
+    /// Start from the place you're in, to a random one you can reach from it.
+    private func suggestStops() async {
+        places = store.places(mode, near: userCoord)
+        // Another service or another area: what was picked no longer applies.
+        let isStale = { (p: TravelPlace?) in p.map { !places.contains($0) } ?? false }
+        if isStale(from) || isStale(to) {
+            from = nil; to = nil; stopsPicked = false
+            clearSearch()
         }
-        .buttonStyle(.plain)
+        let key = [mode.rawValue, userCoord == nil ? "" : "located"] + places.map(\.id)
+        guard !stopsPicked, !places.isEmpty, suggestedFor != key else { return }
+
+        // Give the first location fix a moment before settling for Malé.
+        if userCoord == nil, !location.denied {
+            try? await Task.sleep(for: .seconds(4))
+        }
+        guard !Task.isCancelled, !stopsPicked, searched == nil,
+              let trip = store.suggestedTrip(mode, among: places, near: userCoord) else { return }
+        from = trip.from
+        to = trip.to
+        suggestedFor = key
     }
 
     // MARK: Option tiles — trip type / passengers / date
@@ -186,9 +258,14 @@ private struct BusLanding: View {
                 tile("person.2", "\(count) \(count == 1 ? "Person" : "People")")
             }.buttonStyle(.plain)
             Button { sheet = .date } label: {
-                tile("calendar", datePicked ? Self.dateFmt.string(from: date) : "Date")
+                tile("calendar", dateText)
             }.buttonStyle(.plain)
         }
+    }
+
+    private var dateText: String {
+        guard let date, !Calendar.current.isDateInToday(date) else { return "Today" }
+        return Self.dateFmt.string(from: date)
     }
 
     private var tripTile: some View {
@@ -198,15 +275,15 @@ private struct BusLanding: View {
                 .rotationEffect(.degrees(isReturn ? 180 : 0))
                 .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
             ZStack {
-                Text(isReturn ? "Return ticket" : "Single journey")
-                    .font(.app(13, .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                Text(isReturn ? "Return" : "One way")
+                    .font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                     .id(isReturn)
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                             removal: .move(edge: .bottom).combined(with: .opacity)))
             }
-            .frame(height: 16).clipped()
+            .frame(height: 18).clipped()
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 18)
+        .frame(maxWidth: .infinity).padding(.vertical, 20)
         .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
     }
 
@@ -214,69 +291,197 @@ private struct BusLanding: View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.app(19, .light)).foregroundStyle(Theme.inkDim)
                 .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
-            Text(value).font(.app(13, .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+            Text(value).font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 18)
+        .frame(maxWidth: .infinity).padding(.vertical, 20)
         .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
     }
 
     private var searchButton: some View {
-        Button {
-            let f = fromStop?.id; let t = toStop?.id
-            searched = store.busLines.first { line in
-                guard let f, let t else { return false }
-                let ids = Set(line.stops.map(\.id))
-                return ids.contains(f) && ids.contains(t)
-            }
-            noRoute = canSearch && searched == nil
-        } label: {
-            Text("Search buses")
+        Button { Task { await search() } } label: {
+            if searching { ProgressView().tint(.white) } else { Text(mode.searchTitle) }
         }
         .buttonStyle(BeaconButtonStyle(enabled: canSearch))
-        .disabled(!canSearch)
+        .disabled(!canSearch || searching)
     }
 
-    // MARK: Live map — zoomed to the user, or the searched route
+    /// Finds the routes between the two places and uncovers the map where you'd get
+    /// on. The one that comes soonest is first, then the one stopping closest.
+    private func search() async {
+        guard let from, let to else { return }
+        let routes = store.routes(mode, from: from, to: to)
+        noRoute = routes.isEmpty
+        guard !routes.isEmpty else { clearSearch(); return }
+        searching = true
+        let live = mode == .bus ? await store.liveLines(routes.map(\.id)) : [:]
+        searching = false
+        guard from == self.from, to == self.to else { return }
 
-    private var mapSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Live map").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
-                Spacer()
-                if let d = searchedDetail {
-                    Button { searched = nil } label: {
-                        Label("\(d.line.number)", systemImage: "xmark.circle.fill")
-                            .font(.niyamiCaption).foregroundStyle(Theme.accent)
+        self.live = live
+        let isToday = date.map { Calendar.current.isDateInToday($0) } ?? true
+        let ranked = routes.map { line in
+            (line: line,
+             wait: isToday ? wait(for: line) ?? .max : 0,
+             walk: boarding(line)?.point.meters(to: here) ?? .infinity)
+        }.sorted { ($0.wait, $0.walk) < ($1.wait, $1.walk) }
+        found = ranked.map(\.line)
+        show(found[0])
+        mapOpen = true
+        // Have the tickets ready, so the ticket page opens straight onto payment.
+        for route in found { Task { try? await store.tickets(route.id) } }
+    }
+
+    /// With the map open a new trip is looked up right away; otherwise the old one
+    /// is just put away.
+    private func tripChanged() {
+        let wasShowing = searched != nil || noRoute
+        noRoute = false
+        if mapOpen, wasShowing, canSearch { Task { await search() } } else { clearSearch() }
+    }
+
+    private func show(_ line: TransitLine) {
+        following = nil
+        searched = line
+        if let stop = boarding(line) { go(to: stop.point.coordinate) }
+    }
+
+    private func boarding(_ line: TransitLine) -> Stop? {
+        from?.boarding(line, near: here, toward: to)
+    }
+
+    private func clearSearch() {
+        found = []; searched = nil; focus = nil; following = nil; live = [:]
+    }
+
+    private func go(to place: CLLocationCoordinate2D) {
+        focus = place
+        focusCount += 1
+    }
+
+    // MARK: Map — the traveller, or the searched route
+
+    /// The routes found, side by side just above the card. Swiping to one shows it
+    /// on the map.
+    @ViewBuilder private var foundRoutes: some View {
+        if noRoute {
+            Text("No direct route between these places")
+                .font(.app(14, .semibold)).foregroundStyle(Theme.ink)
+                .padding(.horizontal, 20).frame(height: 48)
+                .background(Capsule().fill(Theme.surface))
+                .shadow(color: .black.opacity(0.10), radius: 14, y: 5)
+                .accessibilityHidden(!mapOpen)
+        } else if !found.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(found) { line in
+                        foundCard(line)
+                            // Leaves the edge of the next one in sight.
+                            .containerRelativeFrame(.horizontal) { width, _ in found.count > 1 ? width - 22 : width }
                     }
-                } else if noRoute {
-                    Text("No direct route").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                 }
+                .scrollTargetLayout()
             }
-            mapView
-                .frame(height: 460)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.line, lineWidth: 1))
+            .contentMargins(.horizontal, Theme.Metric.gutter, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: Binding(get: { searched?.id }, set: { id in
+                if let line = found.first(where: { $0.id == id }), line.id != searched?.id { show(line) }
+            }))
+            .scrollClipDisabled()
+            .frame(height: FoundRouteCard.height)
+            .accessibilityHidden(!mapOpen)
         }
-        .padding(.top, 4)
     }
 
-    @ViewBuilder private var mapView: some View {
-        if let d = searchedDetail {
-            let ui = UIColor(rtlHex: d.line.color)
-            TransitMapView(
-                center: centerOf(d.line.stops.map(\.point)),
-                zoom: fitZoom(d.line.stops.map(\.point)),
-                stops: d.line.stops.map { StopPin(id: $0.id, coordinate: $0.point.coordinate, color: ui) },
-                pathSegments: d.path.segments.map { $0.map(\.coordinate) },
-                pathColor: ui
-            )
-        } else {
-            TransitMapView(center: userCoord ?? maleCenter, zoom: userCoord == nil ? 12.5 : 15.5)
+    private func foundCard(_ line: TransitLine) -> some View {
+        let isShown = line.id == searched?.id
+        return FoundRouteCard(
+            line: line, timing: timing(of: line), stop: boarding(line)?.name ?? line.name,
+            isFollowing: isShown && following != nil, canFollow: isShown && nearestBus != nil,
+            ticket: TicketRequest(lineId: line.id, from: from?.name ?? "", to: to?.name ?? "",
+                                  count: count, isReturn: trip == .round)
+        ) {
+            if isShown { following = following == nil ? nearestBus?.id : nil } else { show(line) }
+        }
+    }
+
+    private var nearestBus: Vehicle? {
+        guard let here = searched.flatMap(boarding)?.point else { return buses.first }
+        return buses.min { $0.point.meters(to: here) < $1.point.meters(to: here) }
+    }
+
+    /// Minutes until RTL expects a bus at the stop you'd get on at.
+    private func liveMinutes(_ line: TransitLine) -> Int? {
+        guard let stop = boarding(line) else { return nil }
+        return live[line.id]?.arrivals.filter { $0.stopId == stop.id }.map(\.minutes).min()
+    }
+
+    /// The next one there by the timetable, as "19:45".
+    private func nextDeparture(_ line: TransitLine) -> String? {
+        let id = boarding(line)?.id, now = Self.clock.string(from: .now)
+        return line.stops.filter { $0.id == id }.flatMap(\.departures).filter { $0 >= now }.min()
+    }
+
+    /// Minutes until the next one: live if RTL says, by the timetable if not.
+    private func wait(for line: TransitLine) -> Int? {
+        if let minutes = liveMinutes(line) { return minutes }
+        func minutes(_ time: String) -> Int? {
+            let parts = time.split(separator: ":").compactMap { Int($0) }
+            return parts.count >= 2 ? parts[0] * 60 + parts[1] : nil
+        }
+        guard let next = nextDeparture(line).flatMap(minutes),
+              let now = minutes(Self.clock.string(from: .now)) else { return nil }
+        return next - now
+    }
+
+    private func timing(of line: TransitLine) -> String {
+        if let minutes = liveMinutes(line) { return minutes == 0 ? "Arriving now" : "In \(minutes) min" }
+        if let next = nextDeparture(line) { return "Next at \(next)" }
+        // RTL has no times for some ferries, which doesn't mean none are running.
+        guard line.service == .bus else { return line.name }
+        return live[line.id]?.vehicles.isEmpty == false ? "On the road" : "None right now"
+    }
+
+    private var mapView: some View {
+        let line = searchedDetail?.line
+        let color = UIColor(rtlHex: line?.color ?? "")
+        return TransitMapView(
+            center: focus ?? userCoord ?? maleCenter,
+            zoom: focus == nil && userCoord == nil ? 12.5 : 15.5,
+            vehicles: line == nil ? [] : buses.map { VehiclePin(id: $0.id, coordinate: $0.point.coordinate, color: color) },
+            stops: line?.stops.map { StopPin(id: $0.id, coordinate: $0.point.coordinate, color: color) } ?? [],
+            pathSegments: searchedDetail?.path.segments.map { $0.map(\.coordinate) } ?? [],
+            pathColor: color,
+            insets: UIEdgeInsets(top: 60, left: 0,
+                                 bottom: peek + (noRoute ? 70 : found.isEmpty ? 0 : FoundRouteCard.height + 22), right: 0),
+            focus: focusCount,
+            following: following,
+            onFollow: { following = $0 }
+        )
+    }
+
+    /// Asks where the buses are while the map is showing a bus route.
+    private func followBuses() async {
+        // Closed, what was heard goes stale.
+        guard mapOpen else { live = [:]; return }
+        guard let line = searched, line.service == .bus else { return }
+        var heard: [String: (bus: Vehicle, at: Date)] = [:]
+        while !Task.isCancelled {
+            if let reply = try? await store.liveLine(line.id), !Task.isCancelled {
+                for bus in reply.vehicles { heard[bus.id] = (bus, .now) }
+                // One missed reply shouldn't make a bus blink out.
+                heard = heard.filter { $0.value.at.timeIntervalSinceNow > -20 }
+                live[line.id] = LiveLine(vehicles: heard.values.map(\.bus).sorted { $0.id < $1.id },
+                                         arrivals: reply.arrivals)
+                if let id = following, heard[id] == nil { following = nil }
+            }
+            try? await Task.sleep(for: .seconds(3))
         }
     }
 
     private func loadSearched() async {
-        guard let s = searched else { searchedDetail = nil; return }
+        guard searchedDetail?.line.id != searched?.id else { return }
+        searchedDetail = nil
+        guard let s = searched else { return }
         searchedDetail = try? await store.line(s.id)
     }
 
@@ -284,56 +489,87 @@ private struct BusLanding: View {
 
     @ViewBuilder private func sheetContent(_ which: Sheet) -> some View {
         switch which {
-        case .from: StopPickSheet(title: "From", stops: stops) { fromStop = $0; sheet = nil }
-        case .to: StopPickSheet(title: "To", stops: stops) { toStop = $0; sheet = nil }
+        case .from: StopPickSheet(title: "From", mode: mode, places: places, selected: from?.id) { from = $0; stopsPicked = true; sheet = nil }
+        case .to: StopPickSheet(title: "To", mode: mode, places: places, selected: to?.id) { to = $0; stopsPicked = true; sheet = nil }
         case .passengers: PassengerCountSheet(count: $count) { sheet = nil }
-        case .date: DateSheet(date: $date, title: "Date") { datePicked = true; sheet = nil }
+        case .date: DateSheet(date: Binding(get: { date ?? .now }, set: { date = $0 }), title: "Date") { sheet = nil }
         }
-    }
-
-    private func centerOf(_ points: [LngLat]) -> CLLocationCoordinate2D {
-        guard let first = points.first else { return maleCenter }
-        var a = first.lat, b = first.lat, c = first.lng, d = first.lng
-        for p in points { a = min(a, p.lat); b = max(b, p.lat); c = min(c, p.lng); d = max(d, p.lng) }
-        return CLLocationCoordinate2D(latitude: (a + b) / 2, longitude: (c + d) / 2)
-    }
-
-    private func fitZoom(_ points: [LngLat]) -> Double {
-        guard let first = points.first else { return 12 }
-        var a = first.lat, b = first.lat, c = first.lng, d = first.lng
-        for p in points { a = min(a, p.lat); b = max(b, p.lat); c = min(c, p.lng); d = max(d, p.lng) }
-        let span = max(b - a, d - c, 0.004)
-        return min(max(log2(180.0 / span) - 1.3, 10.5), 15)
     }
 
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "d-M-yy"; return f
     }()
+
+    /// RTL's timetable is in Maldives time, wherever the phone thinks it is.
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Indian/Maldives")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 }
 
-/// Pick a bus stop for From / To.
+/// The canvas behind the service bar, fading out as the map is uncovered.
+private struct HeaderCover: View {
+    let progress: MapCardProgress
+
+    var body: some View {
+        Theme.canvas
+            .opacity(1 - min(progress.value * 4, 1))
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Pick where From / To is. Same list as the airport picker.
 private struct StopPickSheet: View {
     let title: String
-    let stops: [Stop]
-    let onPick: (Stop) -> Void
+    let mode: RtlMode
+    let places: [TravelPlace]
+    let selected: String?
+    let onPick: (TravelPlace) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = RtlStore.shared
     @State private var query = ""
 
-    private var filtered: [Stop] {
+    private var filtered: [TravelPlace] {
         let q = query.trimmed.lowercased()
-        return q.isEmpty ? stops : stops.filter { $0.name.lowercased().contains(q) }
+        guard !q.isEmpty else { return places }
+        return places.filter { $0.name.lowercased().contains(q) || $0.code.lowercased().contains(q) }
     }
 
     var body: some View {
         NavigationStack {
-            List(filtered) { stop in
-                Button { onPick(stop) } label: {
-                    Text(stop.name).foregroundStyle(Theme.ink)
-                }
-            }
-            .searchable(text: $query, prompt: "Search stops")
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            content
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.large])
+    }
+
+    @ViewBuilder private var content: some View {
+        switch store.phase(mode) {
+        case .idle, .loading:
+            ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            Failure(message: message) { Task { await store.load(mode) } }
+        case .loaded:
+            List(filtered) { choice in
+                Button { onPick(choice) } label: {
+                    HStack(spacing: 14) {
+                        Text(choice.code).font(.app(15, .bold)).foregroundStyle(Theme.ink)
+                            .frame(width: 44, alignment: .leading)
+                        Text(choice.name).foregroundStyle(Theme.ink)
+                        Spacer()
+                        if choice.id == selected {
+                            Image(systemName: "checkmark").font(.app(15, .semibold)).foregroundStyle(Theme.accent)
+                        }
+                    }
+                }
+                .accessibilityAddTraits(choice.id == selected ? .isSelected : [])
+            }
+            .searchable(text: $query, prompt: "Search")
+        }
     }
 }
 
@@ -352,124 +588,5 @@ private struct PassengerCountSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { done() } } }
         }
         .presentationDetents([.height(180)])
-    }
-}
-
-// MARK: - Ferry landing
-
-private struct FerryLanding: View {
-    @State private var store = RtlStore.shared
-    @State private var location = LocationProvider.shared
-    @State private var query = ""
-
-    private var userCoord: CLLocationCoordinate2D? { location.coordinate }
-
-    private var routes: [TransitLine] {
-        let q = query.trimmed.lowercased()
-        if q.isEmpty { return store.ferryRoutesNear(userCoord) }
-        return store.ferries.filter {
-            $0.number.lowercased().contains(q) || $0.name.lowercased().contains(q)
-        }
-    }
-
-    private var stopPins: [StopPin] {
-        routes.flatMap { line in
-            line.stops.map { StopPin(id: "\(line.id)-\($0.id)", coordinate: $0.point.coordinate,
-                                     color: UIColor(rtlHex: line.color)) }
-        }
-    }
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Ferries").font(.niyamiDisplay).foregroundStyle(Theme.ink)
-                    Text(userCoord == nil ? "RTL harbour ferries." : "Harbour ferries near you.")
-                        .font(.niyamiBody).foregroundStyle(Theme.inkDim)
-                }
-                searchField
-                content
-            }
-            .padding(.horizontal, Theme.Metric.gutter).padding(.top, 4).padding(.bottom, 104)
-        }
-        .task { location.start(); await store.loadFerriesIfNeeded() }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.inkDim)
-            TextField("Search ferry routes", text: $query)
-                .textInputAutocapitalization(.characters).autocorrectionDisabled()
-        }
-        .font(.niyamiBody)
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line, lineWidth: 1))
-    }
-
-    @ViewBuilder private var content: some View {
-        switch store.ferryPhase {
-        case .loading, .idle:
-            VStack(spacing: 10) {
-                ProgressView().tint(Theme.accent)
-                Text("Loading RTL ferries…").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 50)
-        case .failed(let message):
-            VStack(spacing: 12) {
-                Image(systemName: "wifi.exclamationmark").font(.app(24)).foregroundStyle(Theme.inkDim)
-                Text(message).font(.niyamiBody).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center)
-                Button("Try again") { Task { await store.loadFerries() } }
-                    .font(.app(15, .semibold)).foregroundStyle(Theme.accent)
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 40)
-        case .loaded:
-            Text(query.isEmpty ? "Routes near you" : "Results")
-                .font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
-            if routes.isEmpty {
-                Text("No ferry routes found.").font(.niyamiBody).foregroundStyle(Theme.inkDim)
-                    .frame(maxWidth: .infinity).padding(.vertical, 24)
-            } else {
-                LazyVStack(spacing: 10) {
-                    ForEach(routes) { line in
-                        NavigationLink(value: TransitDestination.line(line.id)) { RouteRow(line: line) }
-                            .buttonStyle(.plain)
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Live map").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
-                TransitMapView(center: userCoord ?? maleCenter, zoom: userCoord == nil ? 12 : 14, stops: stopPins)
-                    .frame(height: 460)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.line, lineWidth: 1))
-            }
-            .padding(.top, 4)
-        }
-    }
-}
-
-// MARK: - Route row
-
-struct RouteRow: View {
-    let line: TransitLine
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Text(line.number)
-                .font(.app(15, .bold)).foregroundStyle(.white)
-                .frame(minWidth: 46, minHeight: 34).padding(.horizontal, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(rtlHex: line.color)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(line.name).font(.app(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                Text("\(line.area) · \(line.stops.count) stops")
-                    .font(.niyamiCaption).foregroundStyle(Theme.inkDim).lineLimit(1)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.inkFaint)
-        }
-        .padding(.vertical, 10).padding(.horizontal, 14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line, lineWidth: 1))
     }
 }

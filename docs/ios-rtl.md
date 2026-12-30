@@ -20,9 +20,15 @@ There is no separate hub screen. The old `ServicesHomeView` was removed; the
 flight search is the home.
 
 - **Flights** — Maldivian's search → book → pay flow.
-- **RTL** — opens a hub (`RtlHubView`) with a **Bus / Ferry** segmented switch.
-  Each is a flight-page-style landing: header, the service bar, the switch, then
-  **routes near you** on the canvas, with the live map revealed on scroll.
+- **RTL** — `RtlHubView`, the flight search page for buses: the same `RouteCard`
+  with three-letter codes, tiles, Search, wallet. The page is a card (`MapCard`)
+  over a full-screen map: pull it down from the top and the map is behind it, while
+  the service bar stays put and the bottom bar hides. A search that finds a route pulls it down for you,
+  keeping the zoom, with the route, its live buses and a **Ticket** button.
+  From starts as your closest stop, To as a random one on the same routes, and the
+  date as today. Where ferries
+  run near you a **Bus / Ferry** switch appears and Ferry is the same page
+  (`RtlLanding`) over the ferry routes; elsewhere there is no mention of ferries.
 - **Taxi** — a plain placeholder. No taxi operator (Avas, …) is connected yet.
 
 ## Map & location
@@ -30,11 +36,33 @@ flight search is the home.
 The map is **MapLibre GL Native** rendering **OpenFreeMap**'s `positron`
 OpenMapTiles/OSM **vector** style — keyless, smooth, custom-styleable
 (`TransitMapView`). `LocationProvider` supplies the device location (permission
-string in the build settings). The bus landing centres and deep-zooms on the
-user, filters routes to those **near you** (`RtlStore.routesNear`), shows live
-buses as pins and highlights the **nearest bus** with a summary card. Ferry does
-the same route filtering and shows the terminals; live ferry positions (atoll
-GPS only) are a later add.
+string in the build settings).
+
+From / To are **islands** wherever the routes near you link more than one: Gan,
+Feydhoo, Maradhoo-Feydhoo, Maradhoo and Hithadhoo in Addu; Malé, Hulhulé and
+Hulhumalé in Greater Malé, with Hulhumalé's two phases apart because different
+routes serve them at different fares. Where buses never leave the island (Fuvahmulah,
+Villimalé, …) they are stops. `TravelPlaces` grows the list from the route nearest
+you, or from Greater Malé without a location. RTL prices some trips by island but
+doesn't say which island a stop is on, so `Island` holds the boundaries; its names
+must keep matching RTL's `islandList` labels, which is how a search finds its fare.
+Single stops get codes from `StopCodes`. All codes are display-only: never send
+them to RTL. Ferries count as running near you within 15 km of a terminal.
+
+A search lists its routes as a row of `FoundRouteCard`s above the pull-down card;
+swiping to one shows it on the map. They're ordered by the next departure from the
+stop you'd get on at (RTL's live arrival if it gives one, else the timetable), then
+by how close that stop is. Changing the trip with the map open searches again.
+
+### Live buses
+
+RTL reports each bus about every ten seconds. `RoadGlide` spreads each move over
+the time the last one took, along the route's road shape, so buses roll smoothly
+one report behind. `LiveBusLayer` moves the markers each frame and sleeps when
+nothing is moving. Pressing a bus keeps the camera on it until the map is dragged.
+The bus is a SceneKit model built in code (`BusModel`), drawn
+once per direction and colour and then reused as a picture. Harbour ferries
+report no positions.
 
 ### Why the flight page stays mounted
 
@@ -114,12 +142,17 @@ shared Bank of Maldives card client (`BmlCardPayClient`, already on iOS).
       calling route with its departures.
 - [x] **3b — Bus tickets (native payment).** `tickets`/`buy`
       (`/v1/bus/productdetails`, `/v2/bus/bookticket`, `/v2/bus/payment`).
-      `RtlTicketView` + `RtlCheckoutModel`: pick a ticket, place a **real** order
-      behind an explicit confirmation, then pay by card **natively through the
-      same `BmlCardPayClient`** the Maldivian flight uses (no webview; 3-D Secure
-      OTP in a sheet). RTL emails the ticket + QR to the buyer.
+      `RtlTicketView` + `RtlCheckoutModel`: the search hands over a
+      `TicketRequest` with the tickets already loaded, so the page is payment
+      straight away. **Pay** places the **real** order and pays it **natively
+      through `BmlCardPayClient`** (3-D Secure OTP in a sheet). A retry pays the
+      same order, and a bank figure that differs from the button is never charged
+      without a second press. RTL emails the ticket + QR to the buyer.
 - [x] **4a — Ferry browse.** Harbour ferries (`/v1/vessel/routedetails`) under
-      the RTL hub's Ferry switch: routes near you + the terminals on the map.
+      the RTL hub's Ferry switch, on the same landing as buses.
+- [x] **4a+ — Harbour ferry tickets.** The bus checkout at RTL's vessel addresses
+      (`/v1/vessel/productdetails`, `bookticket`, `payment`), as on Android. Not
+      yet run with a real order.
 - [ ] **4b — Ferry booking.** Atoll `ferrySchedules`/`liveFerries`/`track`, plus
       `FerryBooking`: journeys, seat selection, hold, passenger check, pay.
 - [ ] **5 — Wallet.** Saved RTL tickets with QR codes, alongside flight tickets.
