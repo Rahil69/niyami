@@ -310,8 +310,18 @@ struct SearchView: View {
         case .origin: AirportSheet(title: "From", options: vm.origins) { vm.originCode = $0; sheet = nil }
         case .destination: AirportSheet(title: "To", options: vm.destinations) { vm.destinationCode = $0; sheet = nil }
         case .passengers: PassengersSheet(passengers: $vm.passengers, nationality: $vm.nationality) { sheet = nil }
-        case .date: DateSheet(date: $vm.departDate, title: "Departure") { vm.departPicked = true; sheet = nil }
-        case .returnDate: DateSheet(date: $vm.returnDate, title: "Return") { vm.returnPicked = true; sheet = nil }
+        case .date:
+            DateSheet(date: $vm.departDate, title: "Departure") {
+                vm.departPicked = true
+                // Default the return to the departure date, unless the traveller
+                // has already picked a return themselves.
+                if !vm.returnManual { vm.returnDate = vm.departDate; vm.returnPicked = true }
+                sheet = nil
+            }
+        case .returnDate:
+            DateSheet(date: $vm.returnDate, title: "Return") {
+                vm.returnPicked = true; vm.returnManual = true; sheet = nil
+            }
         }
     }
 

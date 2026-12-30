@@ -41,6 +41,9 @@ final class BookingViewModel {
     /// / "Return" rather than showing the default date as if it were chosen.
     var departPicked = false
     var returnPicked = false
+    /// Set once the traveller picks a return date themselves — after that, changing
+    /// the departure date no longer re-defaults the return to match it.
+    var returnManual = false
     var passengers = PassengerCounts()
     var nationality = "MV"
 
