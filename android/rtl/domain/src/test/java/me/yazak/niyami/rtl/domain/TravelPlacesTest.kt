@@ -52,6 +52,16 @@ class TravelPlacesTest {
         assertEquals("HAR", to.code)
     }
 
+    @Test fun `the closest route comes first`() {
+        val lines = listOf(
+            line("A", "Greater Male'", "m1" to male, "h1" to phase1),
+            line("B", "Greater Male'", "h1" to phase1, "h2" to phase2),
+        )
+        val network = networksOf(lines).single()
+        assertEquals(listOf("A", "B"), network.linesFrom(male).map { it.id })
+        assertEquals(listOf("B", "A"), network.linesFrom(phase2).map { it.id })
+    }
+
     @Test fun `places far apart are not one network`() {
         val lines = listOf(
             line("1", "X", "a" to LngLat(73.0, 1.0), "b" to LngLat(73.01, 1.0)),

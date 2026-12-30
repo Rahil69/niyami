@@ -71,6 +71,8 @@
     <string name="clear_search">Clear search</string>
     <string name="at_sea">At sea now</string>
     <string name="bus_routes">Bus routes</string>
+    <string name="near_routes">Buses near you</string>
+    <string name="other_routes">Routes in other areas</string>
     <string name="ferry_routes">Ferry routes</string>
     <string name="open">Open</string>
     <string name="closed">Closed</string>
