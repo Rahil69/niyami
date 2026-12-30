@@ -100,12 +100,12 @@ struct ServiceTabBar: View {
                         Image(systemName: tab.systemImage).font(.app(15, .semibold))
                         Text(tab.title).font(.app(15, .semibold))
                     }
-                    .foregroundStyle(active ? Theme.ink : Theme.inkFaint)
+                    .foregroundStyle(active ? Theme.ink : Theme.inkDim)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 17)
                     .background(
                         Capsule().fill(active ? Theme.surface : .clear)
-                            .overlay(Capsule().strokeBorder(active ? Theme.line : .clear, lineWidth: 1))
+                            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1.5))
                     )
                 }
                 .buttonStyle(.plain)
@@ -114,49 +114,41 @@ struct ServiceTabBar: View {
     }
 }
 
-// MARK: - Bottom nav bar (FLYORA-style)
+// MARK: - Bottom nav bar
 
-/// Floating bottom bar: the selected section is a dark pill with its label; the
-/// rest are round icon buttons.
+/// A compact floating pill. The selected tab expands into an accent pill with
+/// its label; the others stay as quiet icons. No shadow — just a hairline.
 struct BottomNavBar: View {
     @Binding var selection: NavTab
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 6) {
             ForEach(NavTab.allCases) { tab in
+                let active = tab == selection
                 Button {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { selection = tab }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { selection = tab }
                 } label: {
-                    item(tab, active: tab == selection)
+                    HStack(spacing: 8) {
+                        Image(systemName: tab.icon).font(.app(16, .semibold))
+                        if active {
+                            Text(tab.title).font(.app(15, .semibold)).fixedSize()
+                                .transition(.opacity.combined(with: .move(edge: .leading)))
+                        }
+                    }
+                    .foregroundStyle(active ? .white : Theme.inkDim)
+                    .padding(.horizontal, active ? 20 : 15)
+                    .frame(height: 50)
+                    .background(Capsule().fill(active ? Theme.accent : .clear))
                 }
                 .buttonStyle(.plain)
-                if tab != NavTab.allCases.last { Spacer(minLength: 0) }
             }
         }
-        .padding(.horizontal, Theme.Metric.gutter)
-        .padding(.top, 12)
+        .padding(6)
         .background(
-            LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas, Theme.canvas],
-                           startPoint: .top, endPoint: .bottom)
-                .allowsHitTesting(false)
+            Capsule().fill(Theme.surface)
+                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
         )
-    }
-
-    @ViewBuilder
-    private func item(_ tab: NavTab, active: Bool) -> some View {
-        if active {
-            HStack(spacing: 8) {
-                Image(systemName: tab.icon).font(.app(15, .semibold))
-                Text(tab.title).font(.app(15, .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20).frame(height: 52)
-            .background(Capsule().fill(Theme.ink))
-        } else {
-            Image(systemName: tab.icon).font(.app(18, .regular)).foregroundStyle(Theme.inkDim)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(Theme.surfaceHi))
-        }
+        .padding(.bottom, 2)
     }
 }
 
