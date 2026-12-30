@@ -540,7 +540,7 @@ private struct WalletDash: Shape {
 
 // MARK: - Ticket detail sheet
 
-private struct TicketSheet: View {
+struct TicketSheet: View {
     let ticket: Ticket
     @Environment(\.dismiss) private var dismiss
 
@@ -617,7 +617,7 @@ struct ConcaveCard: Shape {
 
 /// A gentle dashed flight-path arc from the left code group to the right,
 /// humping up through the middle (behind the swap button).
-private struct RouteArc: Shape {
+struct RouteArc: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
@@ -697,7 +697,7 @@ private struct PassengersSheet: View {
 
 // MARK: - Date sheet
 
-private struct DateSheet: View {
+struct DateSheet: View {
     @Binding var date: Date
     var title: String = "Date"
     let done: () -> Void
