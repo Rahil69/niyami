@@ -14,7 +14,7 @@ struct TaxiView: View {
 
     var body: some View {
         ZStack {
-            SeaBackground()
+            HomeStyle.page.ignoresSafeArea()
             VStack(spacing: 10) {
                 ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
@@ -22,14 +22,13 @@ struct TaxiView: View {
                 Spacer()
                 VStack(spacing: 12) {
                     Circle()
-                        .fill(Theme.surface)
+                        .fill(HomeStyle.wash)
                         .frame(width: 72, height: 72)
-                        .overlay(Image(systemName: "car.fill").font(.app(28)).foregroundStyle(Theme.inkFaint))
-                        .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
+                        .overlay(Image(systemName: "car").font(.app(26)).foregroundStyle(HomeStyle.sky))
                     Text("Taxis aren't here yet")
-                        .font(.app(20, .bold)).foregroundStyle(Theme.ink)
+                        .font(.app(18, .semibold)).foregroundStyle(HomeStyle.ink)
                     Text("No taxi operator is connected. Avas and other rides are on the way.")
-                        .font(.niyamiBody).foregroundStyle(Theme.inkDim)
+                        .font(.app(14)).foregroundStyle(HomeStyle.dim)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 280)
                 }

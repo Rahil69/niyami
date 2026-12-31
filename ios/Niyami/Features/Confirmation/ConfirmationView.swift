@@ -21,7 +21,7 @@ struct ConfirmationView: View {
                         .font(.app(44, .bold))
                         .foregroundStyle(Theme.coral)
                 }
-                Text("You're booked")
+                Text(vm.isTicketed ? "You're booked" : "You've paid")
                     .font(.niyamiDisplay)
                     .foregroundStyle(Theme.ink)
                 if let code = vm.confirmationCode, !code.isEmpty {
@@ -32,7 +32,9 @@ struct ConfirmationView: View {
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().fill(Theme.surface).overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1)))
                 }
-                Text("Your e-ticket is on its way to \(vm.contact.email).")
+                Text(vm.isTicketed
+                     ? "Your e-ticket is on its way to \(vm.contact.email)."
+                     : "The bank took your payment, but Maldivian hasn't confirmed the ticket yet. Don't pay again. If no e-ticket reaches \(vm.contact.email) soon, call Maldivian with this reference.")
                     .font(.niyamiBody)
                     .foregroundStyle(Theme.inkDim)
                     .multilineTextAlignment(.center)
@@ -44,7 +46,7 @@ struct ConfirmationView: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Confirmed")
+        .navigationTitle(vm.isTicketed ? "Confirmed" : "Paid")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
     }

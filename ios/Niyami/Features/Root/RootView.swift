@@ -24,48 +24,54 @@ enum ServiceTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .flights: return "airplane"
-        case .rtl:     return "bus.fill"
-        case .taxi:    return "car.fill"
+        case .rtl:     return "bus"
+        case .taxi:    return "car"
         }
     }
 }
 
 /// The bottom-bar sections.
 enum NavTab: String, CaseIterable, Identifiable {
-    case home, logs, account
+    case home, activity, account
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: return "Home"
-        case .logs: return "Logs"
+        case .activity: return "Activity"
         case .account: return "Account"
         }
     }
     var icon: String {
         switch self {
-        case .home: return "house.fill"
-        case .logs: return "clock.arrow.circlepath"
+        case .home: return "house"
+        case .activity: return "ticket"
         case .account: return "person"
         }
     }
 }
 
 /// App root. The Home hub (flight / RTL / taxi) stays mounted so its engine
-/// browser-check isn't re-run; Logs and Account cover it when selected in the
+/// browser-check isn't re-run; Activity and Account cover it when selected in the
 /// bottom bar.
 struct RootView: View {
     @State private var service: ServiceTab = .flights
+    /// The form that's up, or that is under Taxi.
+    @State private var page: ServiceTab = .flights
+    @State private var blends = true
     @State private var tab: NavTab = .home
     /// RTL's map is uncovered; the bottom bar gets out of its way.
     @State private var mapOpen = false
-    /// RTL stays up once opened, so going back to it finds it as it was.
+    /// RTL is kept ready, and stays as it was when you go back to it.
     @State private var rtlOpened = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var flightVM = BookingViewModel(session: BookingSession(driver: WebViewDriver()))
 
     var body: some View {
         ZStack {
             home
-            if tab == .logs { LogsView().transition(.opacity) }
+            if tab == .activity {
+                ActivityView(vm: flightVM) { service = $0; tab = .home }.transition(.opacity)
+            }
             if tab == .account { AccountView(vm: flightVM).transition(.opacity) }
         }
         .overlay(alignment: .bottom) {
@@ -76,61 +82,93 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: mapOpen)
         .onChange(of: service) { mapOpen = false }
+        .onChange(of: flightVM.lookup) { old, new in
+            // The airline's page is behind the flight form, so go there for its check.
+            if new == .needsCheck { service = .flights; tab = .home } else if old == .needsCheck { tab = .activity }
+        }
         .task {
             // Ready before RTL is opened.
             LocationProvider.shared.startIfAllowed()
             await RtlStore.shared.refresh()
+            rtlOpened = true
         }
+        .environment(\.openActivity) { tab = .activity }
         .tint(Theme.accent)
         .preferredColorScheme(.light)
     }
 
+    /// The pages lie on top of each other. The flight and RTL forms have the same
+    /// boxes, so while one fades into the other both move together, and it looks
+    /// like a single form changing.
     private var home: some View {
         ZStack {
             MaldivianFlightsView(vm: flightVM, service: $service)
+                .environment(\.formShift, page == .rtl && !reduceMotion ? RtlStore.shared.formDrop : 0)
 
-            if service == .rtl || rtlOpened {
-                RtlHubView(service: $service, mapOpen: $mapOpen, isActive: service == .rtl)
-                    .opacity(service == .rtl ? 1 : 0)
+            if page == .rtl || rtlOpened {
+                RtlHubView(service: $service, mapOpen: $mapOpen, isActive: service == .rtl, isShown: page == .rtl)
+                    // Faded as one picture. Box by box, what's under it would show through.
+                    .compositingGroup()
+                    .animation(blends ? HomeStyle.blend : nil) { $0.opacity(page == .rtl ? 1 : 0) }
                     .allowsHitTesting(service == .rtl)
                     .accessibilityHidden(service != .rtl)
-                    .transition(.opacity)
                     .onAppear { rtlOpened = true }
             }
-            if service == .taxi {
-                TaxiView(service: $service).transition(.opacity)
-            }
+            TaxiView(service: $service)
+                .compositingGroup()
+                .animation(HomeStyle.blend) { $0.opacity(service == .taxi ? 1 : 0) }
+                .allowsHitTesting(service == .taxi)
+                .accessibilityHidden(service != .taxi)
+        }
+        .onChange(of: service) { old, new in
+            guard new != .taxi else { return }
+            // Taxi covers everything, so what's under it is swapped unseen.
+            blends = old != .taxi
+            if blends { withAnimation(HomeStyle.morph) { page = new } } else { page = new }
         }
     }
 }
 
-/// The persistent top bar shown on every service page.
+extension EnvironmentValues {
+    /// How far the flight form is moved down, to where RTL's is.
+    @Entry var formShift: CGFloat = 0
+}
+
+/// The persistent top bar shown on every service page: an icon per service, and a
+/// blue pill that slides to the chosen one.
 struct ServiceTabBar: View {
     @Binding var selection: ServiceTab
-    /// Fills in the unselected tabs so they stay readable on top of a map.
-    var overMap = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HomeStyle.gap) {
             ForEach(ServiceTab.allCases) { tab in
                 let active = tab == selection
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { selection = tab }
+                    withAnimation(HomeStyle.morph) { selection = tab }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: tab.systemImage).font(.app(15, .semibold))
-                        Text(tab.title).font(.app(15, .semibold))
-                    }
-                    .foregroundStyle(active ? Theme.ink : Theme.inkDim)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 17)
-                    .background(
-                        Capsule().fill(active ? Theme.surface : overMap ? Theme.canvas : .clear)
-                            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1.5))
-                    )
+                    Image(systemName: tab.systemImage).font(.app(20))
+                        .foregroundStyle(active ? .white : HomeStyle.ink)
+                        .frame(maxWidth: .infinity).frame(height: 50)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
+        }
+        .background { pills }
+    }
+
+    private var pills: some View {
+        GeometryReader { bar in
+            let all = ServiceTab.allCases
+            let width = (bar.size.width - HomeStyle.gap * CGFloat(all.count - 1)) / CGFloat(all.count)
+            HStack(spacing: HomeStyle.gap) {
+                ForEach(all) { _ in Capsule().fill(HomeStyle.wash) }
+            }
+            Capsule().fill(HomeStyle.sky)
+                .frame(width: width)
+                .offset(x: CGFloat(all.firstIndex(of: selection) ?? 0) * (width + HomeStyle.gap))
         }
     }
 }
@@ -138,7 +176,7 @@ struct ServiceTabBar: View {
 // MARK: - Bottom nav bar
 
 /// A compact floating pill. The selected tab expands into a black pill with
-/// its label; the others stay as quiet icons. No shadow — just a hairline.
+/// its label; the others are quiet circles.
 struct BottomNavBar: View {
     @Binding var selection: NavTab
 
@@ -150,52 +188,28 @@ struct BottomNavBar: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { selection = tab }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: tab.icon).font(.app(16, .semibold))
+                        Image(systemName: tab.icon).font(.app(15, .medium))
                         if active {
-                            Text(tab.title).font(.app(15, .semibold)).fixedSize()
+                            Text(tab.title).font(.app(14, .medium)).fixedSize()
                                 .transition(.opacity.combined(with: .move(edge: .leading)))
                         }
                     }
-                    .foregroundStyle(active ? .white : Theme.inkDim)
-                    .padding(.horizontal, active ? 20 : 15)
-                    .frame(height: 50)
-                    .background(Capsule().fill(active ? Theme.ink : .clear))
+                    .foregroundStyle(active ? .white : HomeStyle.ink)
+                    .padding(.horizontal, active ? 18 : 0)
+                    .frame(minWidth: 46).frame(height: 46)
+                    .background(Capsule().fill(active ? HomeStyle.ink : HomeStyle.wash))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
             }
         }
-        .padding(6)
-        .background(
-            Capsule().fill(Theme.surface)
-                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
-        )
+        .padding(4)
+        .background(Capsule().fill(HomeStyle.page).shadow(color: .black.opacity(0.12), radius: 10, y: 4))
         .padding(.bottom, 2)
     }
 }
 
-// MARK: - Logs & Account (placeholders; Account holds the browser reset)
-
-struct LogsView: View {
-    var body: some View {
-        ZStack {
-            SeaBackground()
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Logs").font(.niyamiDisplay).foregroundStyle(Theme.ink)
-                    VStack(spacing: 10) {
-                        Image(systemName: "clock.arrow.circlepath").font(.app(28)).foregroundStyle(Theme.inkFaint)
-                        Text("No attempts yet").font(.app(15, .semibold)).foregroundStyle(Theme.inkDim)
-                        Text("Every ticket you try to book — flights and RTL — will show up here.")
-                            .font(.niyamiCaption).foregroundStyle(Theme.inkFaint).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity).padding(.vertical, 44)
-                    .background(RoundedRectangle(cornerRadius: Theme.Metric.cardRadius).fill(Theme.surface))
-                }
-                .padding(.horizontal, Theme.Metric.gutter).padding(.top, 16).padding(.bottom, 104)
-            }
-        }
-    }
-}
+// MARK: - Account (a placeholder that holds the browser reset)
 
 struct AccountView: View {
     @Bindable var vm: BookingViewModel

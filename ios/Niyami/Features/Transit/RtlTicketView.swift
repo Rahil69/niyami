@@ -13,6 +13,7 @@ struct RtlTicketView: View {
     let order: TicketRequest
     @State private var model: RtlCheckoutModel
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var isTyping: Bool
 
     init(order: TicketRequest) {
         self.order = order
@@ -33,7 +34,7 @@ struct RtlTicketView: View {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
         .confirmationDialog("Where should the bank send your code?",
-                            isPresented: Binding(get: { model.pendingChannels != nil }, set: { if !$0 { model.submitChannel(nil) } }),
+                            isPresented: Binding(get: { model.pendingChannels != nil }, set: { _ in }),
                             titleVisibility: .visible) {
             ForEach(model.pendingChannels ?? []) { channel in
                 Button(channel.label) { model.submitChannel(channel.value) }
@@ -41,6 +42,10 @@ struct RtlTicketView: View {
             Button("Cancel", role: .cancel) { model.submitChannel(nil) }
         }
         .sheet(isPresented: $model.showOTP) { RtlOTPSheet(model: model) }
+        .sheet(isPresented: $model.showsBankPage, onDismiss: { Task { await model.leftBankPage() } }) {
+            if let url = model.bankPage { BankPageView(url: url).ignoresSafeArea() }
+        }
+        .fullScreenCover(item: $model.check) { BankCheckView(page: $0, onEnd: model.endCheck) }
     }
 
     // MARK: - Pay
@@ -59,12 +64,14 @@ struct RtlTicketView: View {
                     TextField("Email for the ticket", text: $model.email)
                         .keyboardType(.emailAddress).textContentType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($isTyping)
                         .disabled(model.isOrdered)
                 } footer: {
                     Text("RTL emails your ticket and its QR code here.")
                 }.listRowBackground(Theme.surface)
                 cardSection
             }
+            .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { payBar }
         }
     }
@@ -113,13 +120,14 @@ struct RtlTicketView: View {
 
     private var cardSection: some View {
         Section {
-            TextField("Card number", text: $model.cardNumber).keyboardType(.numberPad).textContentType(.creditCardNumber)
+            TextField("Card number", text: $model.cardNumber).keyboardType(.numberPad).textContentType(.creditCardNumber).focused($isTyping)
             HStack {
-                TextField("MM/YY", text: $model.cardExpiry).keyboardType(.numbersAndPunctuation)
+                TextField("MM/YY", text: $model.cardExpiry).keyboardType(.numbersAndPunctuation).focused($isTyping)
                 Divider()
-                TextField("CVV", text: $model.cardCVV).keyboardType(.numberPad)
+                TextField("CVV", text: $model.cardCVV).keyboardType(.numberPad).focused($isTyping)
             }
             TextField("Name on card", text: $model.cardName).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .focused($isTyping)
         } header: { Text("Card") } footer: {
             Label("Your card is encrypted on this device and sent straight to Bank of Maldives. Nothing is stored.",
                   systemImage: "lock.fill").font(.caption).foregroundStyle(Theme.inkDim)
@@ -133,8 +141,14 @@ struct RtlTicketView: View {
             }
             .buttonStyle(BeaconButtonStyle(enabled: model.canPay))
             .disabled(!model.canPay)
-            Text("Paying books a real ticket with RTL.")
-                .font(.niyamiCaption).foregroundStyle(Theme.inkDim)
+            // Out of the way of the fields while the keyboard is up.
+            if !isTyping {
+                Button("Pay on the bank's page instead") { Task { await model.openBankPage() } }
+                    .font(.app(14, .semibold)).frame(minHeight: 32)
+                    .disabled(!model.canOrder)
+                Text("Either one places a real order with RTL.")
+                    .font(.niyamiCaption).foregroundStyle(Theme.inkDim)
+            }
         }
         .padding(.horizontal, Theme.Metric.gutter).padding(.vertical, 12)
         .background(.ultraThinMaterial)
@@ -153,22 +167,24 @@ struct RtlTicketView: View {
     // MARK: - Done
 
     private var doneStep: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Circle().fill(Theme.accent.opacity(0.12)).frame(width: 84, height: 84)
-                .overlay(Image(systemName: "checkmark").font(.app(34, .bold)).foregroundStyle(Theme.accent))
-            Text("Paid").font(.niyamiDisplay).foregroundStyle(Theme.ink)
-            Text("RTL has emailed your ticket and its QR code to \(model.email).")
-                .font(.niyamiBody).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center).frame(maxWidth: 300)
-            if let ref = model.reference {
-                Text("Booking \(ref)").font(.niyamiReadout).foregroundStyle(Theme.inkDim)
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                Label("Paid", systemImage: "checkmark.circle.fill")
+                    .font(.app(22, .semibold)).foregroundStyle(Theme.ink)
+                Text(model.isUntold
+                     ? "Your payment went through, but RTL hasn't confirmed it yet. If no ticket shows up here or at \(model.email), give RTL the booking number below."
+                     : "Your ticket is also on the home page. RTL also emails it to \(model.email).")
+                    .font(.niyamiBody).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center).frame(maxWidth: 320)
+                if let id = model.ticketID { RtlTicketCodes(id: id) }
             }
-            Spacer()
+            .padding(Theme.Metric.gutter)
+        }
+        .safeAreaInset(edge: .bottom) {
             Button("Done") { dismiss() }
                 .buttonStyle(BeaconButtonStyle())
-                .padding(.horizontal, Theme.Metric.gutter).padding(.bottom, 12)
+                .padding(.horizontal, Theme.Metric.gutter).padding(.vertical, 12)
+                .background(.ultraThinMaterial)
         }
-        .padding(Theme.Metric.gutter)
     }
 }
 

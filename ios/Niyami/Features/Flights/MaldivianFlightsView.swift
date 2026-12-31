@@ -41,7 +41,7 @@ struct MaldivianFlightsView: View {
                         }
                         .padding(.bottom, 32)
                     } else {
-                        Button("Cancel search") { vm.cancelSearch() }
+                        Button("Cancel") { vm.cancelSearch() }
                             .buttonStyle(.bordered)
                             .padding(.bottom, 32)
                     }

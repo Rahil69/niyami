@@ -211,6 +211,9 @@ final class WebViewDriver {
         }
     }
 
+    /// Navigate without waiting, for pages that move on by themselves.
+    func open(_ url: URL) { webView.load(URLRequest(url: url)) }
+
     // MARK: Reading the page
 
     /// Read the current engine page. Mirrors `readPage` in engine.ts: prefer a

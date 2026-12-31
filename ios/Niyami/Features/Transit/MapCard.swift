@@ -169,21 +169,17 @@ private final class CardScrollView: UIScrollView {
     }
 }
 
-/// The card's face: the app's canvas gradient, square when closed so it reads as
+/// The card's face: the home page's white, square when closed so it reads as
 /// a plain page, rounding off as it's pulled down.
 private final class CardBackdrop: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        guard let gradient = layer as? CAGradientLayer else { return }
-        let foot = UIColor(Theme.canvasDeep).cgColor
-        gradient.colors = [UIColor(Theme.canvas).cgColor, foot, foot]
-        gradient.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        gradient.shadowColor = UIColor.black.cgColor
-        gradient.shadowRadius = 16
-        gradient.shadowOffset = CGSize(width: 0, height: -4)
+        backgroundColor = UIColor(HomeStyle.page)
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowRadius = 16
+        layer.shadowOffset = CGSize(width: 0, height: -4)
     }
 
     @available(*, unavailable)
@@ -194,7 +190,6 @@ private final class CardBackdrop: UIView {
         let height = content + page
         guard height > 0 else { return }
         frame = CGRect(x: 0, y: top, width: width, height: height)
-        (layer as? CAGradientLayer)?.locations = [0, NSNumber(value: Double(page / height)), 1]
     }
 
     func setPulled(_ pulled: CGFloat) {

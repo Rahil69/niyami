@@ -10,9 +10,10 @@ import SwiftUI
 struct SearchView: View {
     @Bindable var vm: BookingViewModel
     @Binding var service: ServiceTab
-    @Bindable private var tickets = TicketStore.shared
     @State private var sheet: ActiveSheet?
-    @State private var selectedTicket: Ticket?
+    @Environment(\.formShift) private var formShift
+    /// Follows `formShift` a step behind, which is when RTL's form starts to move too.
+    @State private var shift: CGFloat = 0
 
     enum ActiveSheet: Int, Identifiable { case origin, destination, passengers, date, returnDate; var id: Int { rawValue } }
 
@@ -28,7 +29,7 @@ struct SearchView: View {
                 default: searchForm
                 }
             }
-            .background(SeaBackground())
+            .background(HomeStyle.page.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: BookingViewModel.Route.self) { route in
                 switch route {
@@ -46,21 +47,22 @@ struct SearchView: View {
 
     private var searchForm: some View {
         ZStack {
-            SeaBackground()
+            HomeStyle.page.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: HomeStyle.gap) {
                     routeCard
-                    optionTiles.padding(.top, -8)
-                    searchButton
-                    wallet
+                    fields
+                    searchButton.padding(.top, 4)
+                    ActiveTickets().padding(.top, 14)
                 }
                 .padding(.horizontal, Theme.Metric.gutter)
-                .padding(.top, 8)
+                .padding(.top, 10)
                 .padding(.bottom, 104)
+                .offset(y: shift)
+                .onChange(of: formShift, initial: true) { withAnimation(HomeStyle.morph) { shift = formShift } }
             }
         }
         .sheet(item: $sheet) { sheetContent($0) }
-        .sheet(item: $selectedTicket) { TicketSheet(ticket: $0) }
         .alert("Search", isPresented: .constant(vm.bookingError != nil)) {
             Button("OK") { vm.clearBookingError() }
         } message: { Text(vm.bookingError ?? "") }
@@ -68,121 +70,37 @@ struct SearchView: View {
 
     private var routeCard: some View {
         RouteCard(
-            from: .init(label: "From", code: vm.originCode, name: cityName(vm.originCode)),
-            to: .init(label: "From", code: vm.destinationCode, name: cityName(vm.destinationCode)),
+            from: .init(label: "From", code: vm.originCode, name: vm.cityName(vm.originCode)),
+            to: .init(label: "To", code: vm.destinationCode, name: vm.cityName(vm.destinationCode)),
             onFrom: { sheet = .origin },
             onTo: { sheet = .destination },
             onSwap: { let o = vm.originCode; vm.originCode = vm.destinationCode; vm.destinationCode = o }
         )
     }
 
-    /// The airport's place name under the code: "Malé (MLE)" → "Malé",
-    /// "Addu City (GAN)" → "Addu".
-    private func cityName(_ code: String) -> String {
-        guard !code.isEmpty else { return "" }
-        var s = vm.airportName(code)
-        if s == code { return "" }
-        if let r = s.range(of: #"\s*\([^)]*\)\s*$"#, options: .regularExpression) { s.removeSubrange(r) }
-        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasSuffix(" City") { s = String(s.dropLast(5)).trimmingCharacters(in: .whitespaces) }
-        return s
-    }
-
-    private var optionTiles: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Button {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
-                        vm.tripType = vm.tripType == .round ? .oneWay : .round
-                    }
-                } label: {
-                    tripTile
-                }.buttonStyle(.plain)
-                Button { sheet = .passengers } label: {
-                    tile(icon: "person.2", value: "\(vm.passengers.total) \(vm.passengers.total == 1 ? "Person" : "People")")
-                }.buttonStyle(.plain)
-                // One-way shows the single date here; a return trip moves both
-                // dates into the wide card below.
-                if vm.tripType == .oneWay {
-                    Button { sheet = .date } label: {
-                        tile(icon: "calendar",
-                             value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Departure")
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+    /// Trip type and passengers, then one date or two.
+    private var fields: some View {
+        VStack(spacing: HomeStyle.gap) {
+            HStack(spacing: HomeStyle.gap) {
+                HomeField(label: "Trip", icon: "arrow.left.arrow.right",
+                          value: vm.tripType == .round ? "Return" : "One way", isTurned: vm.tripType == .round) {
+                    vm.tripType = vm.tripType == .round ? .oneWay : .round
+                }
+                HomeField(label: "Passengers", icon: "person.2",
+                          value: "\(vm.passengers.total) \(vm.passengers.total == 1 ? "Person" : "People")") { sheet = .passengers }
+            }
+            HStack(spacing: HomeStyle.gap) {
+                HomeField(label: "Departing on", icon: "calendar",
+                          value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Select date",
+                          showsArrow: vm.tripType == .oneWay) { sheet = .date }
+                if vm.tripType == .round {
+                    HomeField(label: "Returning on", icon: "calendar",
+                              value: vm.returnPicked ? Self.dateFmt.string(from: vm.returnDate) : "Select date") { sheet = .returnDate }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            if vm.tripType == .round {
-                dualDateCard
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.78), value: vm.tripType)
-    }
-
-    /// The trip-type toggle: the arrows rotate, and the label slides — the old
-    /// word drops away while the new one comes in from the other side.
-    private var tripTile: some View {
-        let isReturn = vm.tripType == .round
-        return VStack(spacing: 10) {
-            Image(systemName: "arrow.left.arrow.right")
-                .font(.app(19, .light))
-                .foregroundStyle(Theme.inkDim)
-                .rotationEffect(.degrees(isReturn ? 180 : 0))
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Theme.surfaceHi))
-            ZStack {
-                Text(isReturn ? "Return" : "One way")
-                    .font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    .id(isReturn)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .top).combined(with: .opacity),
-                        removal: .move(edge: .bottom).combined(with: .opacity)))
-            }
-            .frame(height: 18)
-            .clipped()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
-    }
-
-    /// Return trip: both dates in one full-width card, same shape as the tiles.
-    private var dualDateCard: some View {
-        HStack(spacing: 0) {
-            dateHalf(value: vm.departPicked ? Self.dateFmt.string(from: vm.departDate) : "Departure") { sheet = .date }
-            Rectangle().fill(Theme.line).frame(width: 1, height: 52)
-            dateHalf(value: vm.returnPicked ? Self.dateFmt.string(from: vm.returnDate) : "Return") { sheet = .returnDate }
-        }
-        .padding(.vertical, 20)
-        .frame(maxWidth: .infinity)
-        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
-    }
-
-    private func dateHalf(value: String, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(spacing: 10) {
-                Image(systemName: "calendar")
-                    .font(.app(19, .light)).foregroundStyle(Theme.inkDim)
-                    .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
-                Text(value).font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-        }.buttonStyle(.plain)
-    }
-
-    private func tile(icon: String, value: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.app(19, .light))
-                .foregroundStyle(Theme.inkDim)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Theme.surfaceHi))
-            Text(value).font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: vm.tripType)
     }
 
     private var searchButton: some View {
@@ -190,13 +108,8 @@ struct SearchView: View {
             if vm.phase == .searching { ProgressView().tint(.white) }
             else { Text("Search Flights") }
         }
-        .buttonStyle(BeaconButtonStyle(enabled: canSearch))
+        .buttonStyle(HomeButtonStyle(enabled: canSearch))
         .disabled(!canSearch)
-    }
-
-    private var wallet: some View {
-        WalletStack(tickets: tickets.tickets.sorted { $0.date < $1.date }) { selectedTicket = $0 }
-            .padding(.top, 12)   // ~28 below the Search button (16 stack spacing + 12)
     }
 
     private var canSearch: Bool {
@@ -230,161 +143,29 @@ struct SearchView: View {
 
     private var loading: some View {
         VStack(spacing: 12) {
-            ProgressView().tint(Theme.accent)
+            ProgressView().tint(HomeStyle.ink)
             Text("Connecting to Maldivian…").foregroundStyle(Theme.inkDim)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity).background(SeaBackground())
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(HomeStyle.page.ignoresSafeArea())
     }
 
     private func errorView(_ message: String) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.accent)
+            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(HomeStyle.sky)
             Text(message).multilineTextAlignment(.center).foregroundStyle(Theme.inkDim)
-            Button("Try again") { Task { await vm.bootstrap() } }.buttonStyle(BeaconButtonStyle()).fixedSize()
+            Button("Try again") { Task { await vm.bootstrap() } }.buttonStyle(HomeButtonStyle()).frame(width: 180)
         }
-        .padding(Theme.Metric.gutter).frame(maxWidth: .infinity, maxHeight: .infinity).background(SeaBackground())
+        .padding(Theme.Metric.gutter).frame(maxWidth: .infinity, maxHeight: .infinity).background(HomeStyle.page.ignoresSafeArea())
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d-M-yy"; return f
+        let f = DateFormatter(); f.dateFormat = "d MMM yyyy"; return f
     }()
 }
 
-// MARK: - Wallet (stacked tickets in a dipped-top billfold)
+// MARK: - Flight ticket
 
-/// The wallet front: a rounded rect whose flat top dips smoothly at the centre.
-/// Corners and the dip are fixed-size; only the flat parts stretch with width.
-struct WalletShape: Shape {
-    var corner: CGFloat = 33
-    var dipHalf: CGFloat = 45
-    var dipDepth: CGFloat = 15.7
-
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height, cx = rect.midX
-        let k = corner * 0.45           // cubic handle for the corner, from the reference
-        var p = Path()
-        p.move(to: CGPoint(x: 0, y: corner))
-        p.addCurve(to: CGPoint(x: corner, y: 0), control1: CGPoint(x: 0, y: k), control2: CGPoint(x: k, y: 0))
-        p.addLine(to: CGPoint(x: cx - dipHalf, y: 0))
-        p.addCurve(to: CGPoint(x: cx, y: dipDepth),
-                   control1: CGPoint(x: cx - dipHalf + 16, y: 0),
-                   control2: CGPoint(x: cx - 17, y: dipDepth))
-        p.addCurve(to: CGPoint(x: cx + dipHalf, y: 0),
-                   control1: CGPoint(x: cx + 17, y: dipDepth),
-                   control2: CGPoint(x: cx + dipHalf - 16, y: 0))
-        p.addLine(to: CGPoint(x: w - corner, y: 0))
-        p.addCurve(to: CGPoint(x: w, y: corner), control1: CGPoint(x: w - k, y: 0), control2: CGPoint(x: w, y: k))
-        p.addLine(to: CGPoint(x: w, y: h - corner))
-        p.addCurve(to: CGPoint(x: w - corner, y: h), control1: CGPoint(x: w, y: h - k), control2: CGPoint(x: w - k, y: h))
-        p.addLine(to: CGPoint(x: corner, y: h))
-        p.addCurve(to: CGPoint(x: 0, y: h - corner), control1: CGPoint(x: k, y: h), control2: CGPoint(x: 0, y: h - k))
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// The whole wallet graphic: tickets behind, two light-blue layers, the front,
-/// and stitching. States: 0, 1, or up to 3 tickets (soonest in front).
-struct WalletStack: View {
-    let tickets: [Ticket]
-    let onTap: (Ticket) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let frontH: CGFloat = 211
-    private let ticketAbove: CGFloat = 91     // front ticket's top above the wallet front
-    private let step: CGFloat = 11            // each ticket behind sits this much higher
-    private let lightRaise: CGFloat = 15.4
-    private let midRaise: CGFloat = 7.7
-
-    private var shown: [Ticket] { Array(tickets.prefix(3)) }
-    private var peak: CGFloat {
-        shown.isEmpty ? lightRaise : ticketAbove + step * CGFloat(shown.count - 1)
-    }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            // Tickets — backmost (highest, narrowest) drawn first.
-            ForEach(Array(shown.enumerated()).reversed(), id: \.element.id) { i, t in
-                TicketFace(ticket: t, showsContent: i == 0)
-                    .frame(width: 306 * (1 - 0.05 * CGFloat(i)))
-                    .offset(y: peak - (ticketAbove + step * CGFloat(i)))
-            }
-            // Light layer
-            WalletShape().fill(Color(hex: 0xC0E9FF))
-                .frame(height: frontH).padding(.horizontal, 15)
-                .offset(y: peak - lightRaise)
-            // Middle layer
-            WalletShape().fill(Color(hex: 0x8FCDF3))
-                .frame(height: frontH).padding(.horizontal, 7.5)
-                .offset(y: peak - midRaise)
-            // Front
-            WalletShape()
-                .fill(LinearGradient(colors: [Color(hex: 0x0F5C9C), Color(hex: 0x0D4B7E), Color(hex: 0x0C3663)],
-                                     startPoint: .top, endPoint: .bottom))
-                .frame(height: frontH)
-                .shadow(color: Color(hex: 0x0C3663).opacity(0.25), radius: 14, y: 6)
-                .offset(y: peak)
-            // Stitching — follows the outline, inset 8.
-            WalletShape(corner: 25)
-                .stroke(Color(hex: 0x6FB0DC).opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                .frame(height: frontH).padding(8)
-                .offset(y: peak)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: peak + frontH, alignment: .top)
-        .contentShape(Rectangle())
-        .onTapGesture { if let t = shown.first { onTap(t) } }
-        .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.82), value: tickets.count)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(shown.isEmpty ? [] : .isButton)
-        .accessibilityLabel(shown.isEmpty ? "Your wallet is empty"
-                            : "\(shown.count) ticket\(shown.count == 1 ? "" : "s") in your wallet")
-    }
-}
-
-/// A white ticket. The front one shows its details; the rest only peek at the top.
-private struct TicketFace: View {
-    let ticket: Ticket
-    let showsContent: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if showsContent {
-                VStack(spacing: 7) {
-                    HStack(spacing: 8) {
-                        Text(ticket.origin).font(.app(24, .semibold)).foregroundStyle(Theme.ink)
-                        dash
-                        Image(systemName: "airplane").font(.app(13)).foregroundStyle(Color(hex: 0x1273B8))
-                        dash
-                        Text(ticket.destination).font(.app(24, .semibold)).foregroundStyle(Theme.ink)
-                    }
-                    HStack {
-                        Text(ticket.cityFrom).font(.app(12)).foregroundStyle(Color(hex: 0x6D717C))
-                        Spacer()
-                        Text(ticket.dateText).font(.app(12)).foregroundStyle(Color(hex: 0x6D717C))
-                        Spacer()
-                        Text(ticket.cityTo).font(.app(12)).foregroundStyle(Color(hex: 0x6D717C))
-                    }
-                    WalletDash().stroke(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])).frame(height: 1)
-                }
-                .padding(.horizontal, 16).padding(.top, 14)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(height: 150)
-        .frame(maxWidth: .infinity)
-        .background(ConcaveCard(cornerRadius: 12).fill(.white))
-    }
-
-    private var dash: some View {
-        WalletDash().stroke(Color(hex: 0x9FD0EF), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            .frame(height: 1).frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - Wallet ticket card
-
-private struct WalletCard: View {
+private struct FlightTicketCard: View {
     let ticket: Ticket
     let tap: () -> Void
 
@@ -398,7 +179,7 @@ private struct WalletCard: View {
                             Text(ticket.airline).font(.app(13, .semibold))
                         }
                         Spacer()
-                        Text("ACTIVE").font(.app(9, .bold)).tracking(0.5)
+                        Text(ticket.isOver ? "PAST" : "ACTIVE").font(.app(9, .bold)).tracking(0.5)
                             .padding(.horizontal, 9).padding(.vertical, 4)
                             .background(Capsule().fill(.white.opacity(0.22)))
                     }
@@ -409,7 +190,7 @@ private struct WalletCard: View {
                         }
                         Spacer(minLength: 10)
                         ZStack {
-                            WalletDash().stroke(style: .init(lineWidth: 1, dash: [4, 4]))
+                            TicketDash().stroke(style: .init(lineWidth: 1, dash: [4, 4]))
                                 .foregroundStyle(.white.opacity(0.45)).frame(height: 1)
                             Image(systemName: "airplane").font(.app(13)).foregroundStyle(.white)
                         }
@@ -443,7 +224,7 @@ private struct WalletCard: View {
 
     private var notchRow: some View {
         ZStack {
-            WalletDash().stroke(style: .init(lineWidth: 1.5, dash: [5, 5]))
+            TicketDash().stroke(style: .init(lineWidth: 1.5, dash: [5, 5]))
                 .foregroundStyle(.white.opacity(0.5)).frame(height: 1)
                 .padding(.horizontal, 16)
             HStack {
@@ -463,8 +244,8 @@ private struct WalletCard: View {
     }
 }
 
-/// A horizontal line, for the wallet card's dashed perforation.
-private struct WalletDash: Shape {
+/// A horizontal line, for the ticket's dashed perforation.
+private struct TicketDash: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: 0, y: rect.midY))
@@ -480,10 +261,21 @@ struct TicketSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        if ticket.rtl == nil { flight } else {
+            ScrollView(showsIndicators: false) {
+                RtlTicketCodes(id: ticket.id).padding(Theme.Metric.gutter).padding(.top, 16)
+            }
+            .background(HomeStyle.page.ignoresSafeArea())
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var flight: some View {
         ZStack {
             SeaBackground()
             VStack(spacing: 20) {
-                WalletCard(ticket: ticket) {}
+                FlightTicketCard(ticket: ticket) {}
                     .frame(maxWidth: .infinity)
                     .disabled(true)
                 VStack(spacing: 12) {
@@ -510,55 +302,6 @@ struct TicketSheet: View {
             Spacer()
             Text(value).font(.app(16, .semibold)).foregroundStyle(Theme.ink)
         }
-    }
-}
-
-/// A rounded rectangle whose four corners are scooped INWARD (concave) — a bite
-/// taken out of each corner. Each corner is a quarter-circle of `cornerRadius`
-/// centred on the corner vertex, bulging toward the card's interior.
-struct ConcaveCard: Shape {
-    var cornerRadius: CGFloat = 16
-
-    func path(in rect: CGRect) -> Path {
-        let r = min(cornerRadius, min(rect.width, rect.height) / 2)
-        let minX = rect.minX, minY = rect.minY, maxX = rect.maxX, maxY = rect.maxY
-        var p = Path()
-
-        // Top edge (between the two top scoops)
-        p.move(to: CGPoint(x: minX + r, y: minY))
-        p.addLine(to: CGPoint(x: maxX - r, y: minY))
-        // Top-right scoop (centre = top-right corner)
-        p.addArc(center: CGPoint(x: maxX, y: minY), radius: r,
-                 startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
-        // Right edge
-        p.addLine(to: CGPoint(x: maxX, y: maxY - r))
-        // Bottom-right scoop
-        p.addArc(center: CGPoint(x: maxX, y: maxY), radius: r,
-                 startAngle: .degrees(270), endAngle: .degrees(180), clockwise: true)
-        // Bottom edge
-        p.addLine(to: CGPoint(x: minX + r, y: maxY))
-        // Bottom-left scoop
-        p.addArc(center: CGPoint(x: minX, y: maxY), radius: r,
-                 startAngle: .degrees(0), endAngle: .degrees(270), clockwise: true)
-        // Left edge
-        p.addLine(to: CGPoint(x: minX, y: minY + r))
-        // Top-left scoop
-        p.addArc(center: CGPoint(x: minX, y: minY), radius: r,
-                 startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true)
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// A gentle dashed flight-path arc from the left code group to the right,
-/// humping up through the middle (behind the swap button).
-struct RouteArc: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY),
-                       control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.4))
-        return p
     }
 }
 

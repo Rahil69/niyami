@@ -79,3 +79,23 @@ Dates look like `Jan 10, 2027, 12:35:00 AM` and are local to each airport. The s
 ---
 
 [← README](README.md) &nbsp;&nbsp;&nbsp; **Next →** [Booking](02-booking.md)
+
+## 4. Finding a Booking
+
+`POST https://maldivian.aero/override.action`
+
+Sent by the home page's `#ibe-myb` form, with its own Turnstile token.
+
+| Field | Value |
+|---|---|
+| `bookref2` | Booking reference |
+| `lastname2` | Last name on the booking |
+| `EMBEDDED_TRANSACTION` | `RetrievePNR` |
+| `cf-turnstile-response`, `ENC_TIME`, `webq`, `weba` | Filled by the page |
+
+It goes on to the engine's `Override.action`, as a search does.
+
+| `pageId` | Meaning |
+|---|---|
+| `RTPL` | The booking. What `business` holds hasn't been captured; the app looks for flights shaped like the search's `segments[]` |
+| `TLIST` | Not found. `errorList.globalErrors.E[].message` says why (code `8104`) |

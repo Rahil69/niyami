@@ -18,6 +18,12 @@ protocol BmlThreeDSDelegate: AnyObject, Sendable {
     /// Ask the user for the code. `retry` is true after a rejected/expired code.
     /// Return the code, or nil to cancel.
     func enterOTP(retry: Bool) async -> String?
+    /// Finish the check in a browser, for a page that can't be answered natively.
+    func finishCheck(_ page: BmlCardPayClient.CheckPage) async -> BmlCardPayClient.CheckEnd
+}
+
+extension BmlThreeDSDelegate {
+    func finishCheck(_ page: BmlCardPayClient.CheckPage) async -> BmlCardPayClient.CheckEnd { .unavailable }
 }
 
 /// Pays a BML Merchant Services **card-only** payment link natively, replaying
@@ -65,12 +71,31 @@ final class BmlCardPayClient {
     enum PayResult {
         /// Paid. `merchantNotified` is false if the return-to-merchant hop failed.
         case success(merchantNotified: Bool)
-        case failure(String)
+        /// Not paid, unless `unknown`: the card was sent and the bank's answer never came.
+        case failure(String, unknown: Bool)
         /// A Cloudflare wall blocked a native step — the caller should fall back
         /// to revealing the BML web portal (Option A).
         case cloudflareBlocked
         /// The user cancelled (channel pick or OTP entry).
         case cancelled
+    }
+
+    /// The page the card's bank answered with, for a browser to go on from.
+    struct CheckPage: Identifiable, @unchecked Sendable {
+        let id = UUID()
+        let url: URL
+        /// What the bank already sent, or nil to open `url` itself.
+        let html: String?
+        let cookies: [HTTPCookie]
+        /// The bank's payment page, which it goes back to once it has the result.
+        let returnHost: String
+    }
+
+    enum CheckEnd {
+        case done         // back at the merchant's bank, which knows the result
+        case cancelled    // stopped before the result was passed on
+        case unclear      // stopped after that
+        case unavailable
     }
 
     /// Loading the payment page: ready with details, blocked (→ Option A), or a
@@ -84,15 +109,31 @@ final class BmlCardPayClient {
     private enum PayError: Error {
         case cloudflare
         case message(String)
+        /// The bank answered, and turned the request down.
+        case refused(String)
     }
 
     // MARK: HTTP
 
     private let session: URLSession
+    private let apiBase: String
+    private let pageOrigin: String
+    private let pollNanos: UInt64
+    /// Off when the caller takes the paid transaction back to the merchant itself.
+    private let tellsMerchant: Bool
 
-    init() {
+    /// True while the bank could be charging the card, when a lost reply proves nothing.
+    private var mayCharge = false
+
+    init(apiBase: String = "https://api.merchants.bankofmaldives.com.mv",
+         pageOrigin: String = "https://transaction.merchants.bankofmaldives.com.mv",
+         pollNanos: UInt64 = 5_000_000_000, tellsMerchant: Bool = true) {
+        self.apiBase = apiBase
+        self.pageOrigin = pageOrigin
+        self.pollNanos = pollNanos
+        self.tellsMerchant = tellsMerchant
+        // Keeps its own cookies in memory. `HTTPCookieStorage()` silently drops them.
         let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = HTTPCookieStorage()
         config.httpCookieAcceptPolicy = .always
         config.httpShouldSetCookies = true
         // Cloudflare-fronted hosts (paynow, wibmo ACS) 403 a non-browser UA.
@@ -112,25 +153,31 @@ final class BmlCardPayClient {
             return .blocked
         } catch PayError.message(let text) {
             return .error(text)
+        } catch PayError.refused(let text) {
+            return .error(text)
         } catch {
             return .error(error.localizedDescription)
         }
     }
 
+    /// The bank's own page for a transaction, to pay it in a browser.
+    static func pageURL(_ id: String) -> URL? { URL(string: "https://transaction.merchants.bankofmaldives.com.mv/\(id)") }
+
     /// Run the whole card payment. `otp`/channel interaction goes through
     /// `delegate`. Returns a `PayResult`; on `.cloudflareBlocked` the caller
     /// reveals the web portal instead.
     func pay(page: PayPage, card: Card, delegate: BmlThreeDSDelegate) async -> PayResult {
+        mayCharge = false
         do {
             return try await runPayment(page: page, card: card, delegate: delegate)
         } catch PayError.cloudflare {
-            return .cloudflareBlocked
-        } catch let PayError.message(text) {
-            return .failure(text)
-        } catch is CancellationError {
-            return .cancelled
+            return mayCharge ? .failure("The bank blocked the app's connection", unknown: true) : .cloudflareBlocked
+        } catch PayError.refused(let text) {
+            return .failure(text, unknown: false)
+        } catch PayError.message(let text) {
+            return .failure(text, unknown: mayCharge)
         } catch {
-            return .failure(error.localizedDescription)
+            return .failure("The connection to the bank was lost", unknown: mayCharge)
         }
     }
 
@@ -149,7 +196,7 @@ final class BmlCardPayClient {
         if let browserId { priorErrorCount = (try? await paymentErrors(id, browserId, payerSession))?.count }
 
         // 1. Credentials → RSA public key.
-        let creds = try await getJSON("\(Self.apiBase)/public-client/credentials/\(id)", auth: pk)
+        let creds = try await getJSON("\(apiBase)/public-client/credentials/\(id)", auth: pk)
         guard let keyInfo = creds["publicKey"] as? [String: Any],
               let pem = keyInfo["publicKeyPem"] as? String,
               let publicKeyId = keyInfo["publicKeyId"] as? String,
@@ -168,7 +215,7 @@ final class BmlCardPayClient {
             "encSerialId": publicKeyId,
             "payerSession": payerSession,
         ]
-        let bin = try await postJSON("\(Self.apiBase)/public-client/bin-lookup/\(id)", auth: pk,
+        let bin = try await postJSON("\(apiBase)/public-client/bin-lookup/\(id)", auth: pk,
                                      origin: true, body: binBody)
         guard let tokenId = (bin["tokenId"] as? String), !tokenId.isEmpty else {
             throw PayError.message("Card was not accepted")
@@ -189,6 +236,7 @@ final class BmlCardPayClient {
             if let v = bin[from], !(v is NSNull) { cardFields[to] = v }
         }
 
+        mayCharge = true
         var action = try await nextAction(pk, cardFields.merging(["action": "RATE_OPTIONS"]) { _, b in b }.withBrowserInfo())
         let resolved: Set<String> = ["WAIT", "POLL", "TRANSACTION_CONFIRMED", "TRANSACTION_FAILED"]
         if !resolved.contains(action["action"] as? String ?? ""),
@@ -198,35 +246,42 @@ final class BmlCardPayClient {
 
         var threeDsUrl: String?
         for attempt in 0...Self.maxPolls {
-            switch action["action"] as? String {
-            case "TRANSACTION_CONFIRMED": return await confirmed(id)
-            case "TRANSACTION_FAILED": return .failure("The bank declined the payment")
-            default: break
-            }
+            if let end = await verdict(action, id) { return end }
             if let url = action["3dsUrl"] as? String, !url.isEmpty { threeDsUrl = url; break }
-            if attempt == Self.maxPolls { return .failure("Timed out waiting for the bank") }
-            try await Task.sleep(nanoseconds: Self.pollNanos)
-            action = try await poll(pk, id, payerSession)
+            if let end = await declined(id, browserId, payerSession, priorErrorCount) { return end }
+            if attempt == Self.maxPolls { return .failure("Timed out waiting for the bank", unknown: true) }
+            try await Task.sleep(nanoseconds: pollNanos)
+            action = await poll(pk, id, payerSession)
         }
+        guard let threeDsUrl else { return .failure("Timed out waiting for the bank", unknown: true) }
 
         // 4. 3-D Secure challenge.
-        if let stop = try await runThreeDS(threeDsUrl!, delegate: delegate) { return stop }
+        mayCharge = false
+        if let stop = try await runThreeDS(threeDsUrl, delegate: delegate) { return stop }
+        mayCharge = true
 
         // 5. Wait for the gateway verdict to reach BML.
         for _ in 0..<(Self.maxPolls * 2) {
-            switch (try await poll(pk, id, payerSession))["action"] as? String {
-            case "TRANSACTION_CONFIRMED": return await confirmed(id)
-            case "TRANSACTION_FAILED": return .failure("The bank declined the payment")
-            default: break
-            }
-            if let browserId, let prior = priorErrorCount,
-               let errors = try? await paymentErrors(id, browserId, payerSession), errors.count > prior,
-               let latest = errors.last {
-                return .failure(latest.message.isEmpty ? "The bank declined the payment" : latest.message)
-            }
-            try await Task.sleep(nanoseconds: Self.pollNanos / 2)
+            if let end = await verdict(await poll(pk, id, payerSession), id) { return end }
+            if let end = await declined(id, browserId, payerSession, priorErrorCount) { return end }
+            try await Task.sleep(nanoseconds: pollNanos / 2)
         }
-        return .failure("Payment status unknown — check with the merchant before retrying")
+        return .failure("The bank hasn't said how the payment ended", unknown: true)
+    }
+
+    private func verdict(_ action: [String: Any], _ id: String) async -> PayResult? {
+        switch action["action"] as? String {
+        case "TRANSACTION_CONFIRMED": return .success(merchantNotified: tellsMerchant ? await returnToMerchant(id) : false)
+        case "TRANSACTION_FAILED": return .failure("The bank declined the payment", unknown: false)
+        default: return nil
+        }
+    }
+
+    /// A decline that no poll reports, only the transaction's history.
+    private func declined(_ id: String, _ browserId: String?, _ payerSession: String, _ prior: Int?) async -> PayResult? {
+        guard let browserId, let prior, let errors = try? await paymentErrors(id, browserId, payerSession),
+              errors.count > prior, let latest = errors.last else { return nil }
+        return .failure(latest.message.isEmpty ? "The bank declined the payment" : latest.message, unknown: false)
     }
 
     // MARK: - 3-D Secure (Wibmo ACS)
@@ -237,18 +292,19 @@ final class BmlCardPayClient {
         // render-tds: an auto-submitting form (explicit action) posting the creq
         // to the ACS. The ACS's own channel/OTP forms carry no action — their JS
         // posts back to this same creq URL — so it's the fallback action.
-        guard var form = AcsForm.parse(try await getText(threeDsUrl), defaultAction: nil) else {
-            throw PayError.message("Couldn't start card authentication")
+        guard let address = URL(string: threeDsUrl) else { throw PayError.message("Couldn't start card authentication") }
+        // Bank of Maldives' own check is an app in a page, and only opens in a browser.
+        if address.host == Self.ownCheckHost { return try await finishInBrowser(address, html: nil, delegate: delegate) }
+        let opening = try await load(try htmlGET(threeDsUrl))
+        guard let form = AcsForm.parse(opening.html, pageURL: opening.url) else {
+            return try await finishInBrowser(opening.url, html: opening.html, delegate: delegate)
         }
         let acsUrl = form.action
-        var html = try await postForm(form)
+        var page = try await postForm(form)
 
         // Channel picker (Mobile / Email / Authenticator). Ask the user.
-        if html.contains("name=\"destValue\"") {
-            guard let picker = AcsForm.parse(html, defaultAction: acsUrl) else {
-                throw PayError.message("Unexpected authentication page")
-            }
-            let options = AcsForm.channels(in: html)
+        if let picker = AcsForm.parse(page.html, pageURL: acsUrl), picker.fields["destValue"] != nil {
+            let options = AcsForm.channels(in: page.html)
             let chosen: String
             if options.count <= 1 {
                 chosen = options.first?.value ?? "mobile"
@@ -262,50 +318,73 @@ final class BmlCardPayClient {
             picker.fields["authMethod"] = "OOB"
             picker.fields["otpDest"] = ""
             picker.fields["formReqType"] = "SUBMIT"
-            html = try await postForm(picker)
+            page = try await postForm(picker)
         }
 
         // OTP entry. Submit the code; a wrong/expired one re-renders the OTP page.
-        var retry = false
-        for _ in 0...1 {
-            guard let otpForm = AcsForm.parse(html, defaultAction: acsUrl),
-                  otpForm.fields.keys.contains("otpValue") else { break }
+        for retry in [false, true] {
+            guard let otpForm = AcsForm.parse(page.html, pageURL: acsUrl),
+                  otpForm.fields["otpValue"] != nil else { break }
             guard let code = await delegate.enterOTP(retry: retry) else { return .cancelled }
             otpForm.fields["otpValue"] = code
             otpForm.fields["formReqType"] = "SUBMIT"
-            html = try await postForm(otpForm)
-            if !Self.otpRejected(html) { break }
-            retry = true
+            page = try await postForm(otpForm)
         }
-        if Self.otpRejected(html) {
-            return .failure("The bank rejected the code. Check it and try again.")
+        if AcsForm.parse(page.html, pageURL: acsUrl)?.fields["otpValue"] != nil {
+            return .failure("The bank rejected the code. Check it and try again.", unknown: false)
         }
 
         // On success the ACS auto-posts `cres` to the gateway, which auto-posts
         // the result back to BML. Follow both so the verdict is recorded.
-        for _ in 0..<3 {
-            guard let next = AcsForm.parse(html, defaultAction: acsUrl) else { return nil }
-            if !next.fields.keys.contains(where: { $0 == "cres" || $0 == "order.id" }) { return nil }
-            html = try await postForm(next)
+        for hop in 0..<3 {
+            guard let next = AcsForm.parse(page.html, pageURL: acsUrl),
+                  next.fields["cres"] != nil || next.fields["order.id"] != nil else {
+                // Nothing was approved yet, so there is no verdict to wait for.
+                return hop == 0 ? try await finishInBrowser(page.url, html: page.html, delegate: delegate) : nil
+            }
+            mayCharge = true
+            page = try await postForm(next)
         }
         return nil
     }
 
-    private static func otpRejected(_ html: String) -> Bool {
-        html.contains("name=\"otpValue\"") &&
-        (html.range(of: "incorrect", options: .caseInsensitive) != nil ||
-         html.range(of: "expired", options: .caseInsensitive) != nil)
+    private func finishInBrowser(_ url: URL, html: String?, delegate: BmlThreeDSDelegate) async throws -> PayResult? {
+        let end = await delegate.finishCheck(CheckPage(
+            url: url, html: html, cookies: session.configuration.httpCookieStorage?.cookies ?? [],
+            returnHost: URL(string: pageOrigin)?.host ?? ""
+        ))
+        switch end {
+        case .done: return nil
+        case .cancelled: return .cancelled
+        case .unclear: return .failure("The bank's check was closed early", unknown: true)
+        case .unavailable: throw PayError.message("This card's bank asks for a check the app can't show")
+        }
     }
 
-    // MARK: - Confirm & return to merchant
-
-    private func confirmed(_ id: String) async -> PayResult {
-        .success(merchantNotified: await returnToMerchant(id))
-    }
+    // MARK: - Return to merchant
 
     /// Load `<txn>?wait=1`, following redirects and any auto-submitting merchant
     /// forms, so the merchant (and the maldivian engine) learns it was paid.
-    private func returnToMerchant(_ id: String) async -> Bool {
+    /// Whether it was paid after all. The bank can take a moment to record a payment.
+    func turnedOutPaid(_ id: String) async -> Bool {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+            if case .ready(let now) = await fetchPayPage(transactionId: id), now.isPaid { return true }
+        }
+        return false
+    }
+
+    /// Where the bank sends a payer back to the merchant, found without going there:
+    /// the merchant may need the session of its own site.
+    func merchantReturnURL(_ id: String) async -> URL? {
+        guard let request = try? htmlGET("\(pageOrigin)/\(id)?wait=1"), let bank = request.url?.host else { return nil }
+        let stop = RedirectStop(leaving: bank)
+        _ = try? await session.data(for: request, delegate: stop)
+        return stop.target
+    }
+
+    /// Charges nothing, so it can be done again.
+    func returnToMerchant(_ id: String) async -> Bool {
         for attempt in 0..<Self.returnAttempts {
             if attempt > 0 { try? await Task.sleep(nanoseconds: 2_000_000_000) }
             if await followReturn(id) { return true }
@@ -314,14 +393,14 @@ final class BmlCardPayClient {
     }
 
     private func followReturn(_ id: String) async -> Bool {
-        guard var request = try? htmlGET("\(Self.pageOrigin)/\(id)?wait=1") else { return false }
+        guard var request = try? htmlGET("\(pageOrigin)/\(id)?wait=1") else { return false }
         for hop in 0...Self.maxAutoSubmits {
-            guard let (code, html, _) = try? await send(request) else { return false }
+            guard let (code, html, address) = try? await send(request) else { return false }
             if !(200...299).contains(code) { return false }
             if hop == Self.maxAutoSubmits || Self.autoSubmit.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)) == nil {
                 return true
             }
-            guard let form = AcsForm.parse(html, defaultAction: nil) else { return true }
+            guard let address, let form = AcsForm.parse(html, pageURL: address) else { return true }
             guard let next = try? htmlPOSTRequest(form) else { return true }
             request = next
         }
@@ -331,7 +410,7 @@ final class BmlCardPayClient {
     // MARK: - Payment page
 
     private func loadPayPage(_ id: String) async throws -> PayPage {
-        let (code, html, _) = try await send(try htmlGET("\(Self.pageOrigin)/\(id)/paynow"))
+        let (code, html, _) = try await send(try htmlGET("\(pageOrigin)/\(id)/paynow"))
         if code == 403 || code == 503 { throw PayError.cloudflare }
         guard (200...299).contains(code) else { throw PayError.message("Payment page failed (HTTP \(code))") }
 
@@ -374,10 +453,10 @@ final class BmlCardPayClient {
     }
 
     private func rememberPayerSession(_ id: String, _ session: String) {
-        guard let host = URL(string: Self.pageOrigin)?.host else { return }
+        guard let host = URL(string: pageOrigin)?.host else { return }
         if let cookie = HTTPCookie(properties: [
             .name: Self.payerSessionCookie, .value: session,
-            .domain: host, .path: "/\(id)", .secure: "TRUE",
+            .domain: host, .path: "/\(id)",
         ]) {
             self.session.configuration.httpCookieStorage?.setCookie(cookie)
         }
@@ -406,12 +485,12 @@ final class BmlCardPayClient {
     }
 
     private func patch(_ id: String, _ body: [String: Any], _ payerSession: String) async throws -> [String: Any] {
-        var req = URLRequest(url: URL(string: "\(Self.apiBase)/transactions/\(id)")!)
+        var req = URLRequest(url: URL(string: "\(apiBase)/transactions/\(id)")!)
         req.httpMethod = "PATCH"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("*/*", forHTTPHeaderField: "Accept")
-        req.setValue(Self.pageOrigin, forHTTPHeaderField: "Origin")
-        req.setValue("\(Self.pageOrigin)/", forHTTPHeaderField: "Referer")
+        req.setValue(pageOrigin, forHTTPHeaderField: "Origin")
+        req.setValue("\(pageOrigin)/", forHTTPHeaderField: "Referer")
         req.setValue(payerSession, forHTTPHeaderField: "X-Payer-Session")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (code, text, _) = try await send(req)
@@ -425,11 +504,12 @@ final class BmlCardPayClient {
     // MARK: - next-action helpers
 
     private func nextAction(_ pk: String, _ body: [String: Any]) async throws -> [String: Any] {
-        try await postJSON("\(Self.apiBase)/public-client/transactions/next-action", auth: pk, origin: false, body: body)
+        try await postJSON("\(apiBase)/public-client/transactions/next-action", auth: pk, origin: false, body: body)
     }
 
-    private func poll(_ pk: String, _ id: String, _ payerSession: String) async throws -> [String: Any] {
-        try await nextAction(pk, ["payerSession": payerSession, "action": "POLL", "transactionId": id])
+    /// Only asks, so a lost reply is no reason to give up on the payment.
+    private func poll(_ pk: String, _ id: String, _ payerSession: String) async -> [String: Any] {
+        (try? await nextAction(pk, ["payerSession": payerSession, "action": "POLL", "transactionId": id])) ?? [:]
     }
 
     // MARK: - Low-level HTTP
@@ -446,7 +526,7 @@ final class BmlCardPayClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(auth, forHTTPHeaderField: "Authorization")
-        if origin { req.setValue(Self.pageOrigin, forHTTPHeaderField: "Origin") }
+        if origin { req.setValue(pageOrigin, forHTTPHeaderField: "Origin") }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await decodeJSON(req)
     }
@@ -454,7 +534,12 @@ final class BmlCardPayClient {
     private func decodeJSON(_ req: URLRequest) async throws -> [String: Any] {
         let (code, text, _) = try await send(req)
         if code == 403 || code == 503 { throw PayError.cloudflare }
-        guard (200...299).contains(code) else { throw PayError.message("Request failed (HTTP \(code))") }
+        if (400...499).contains(code) {
+            let reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            let reason = (reply?["message"] as? String).flatMap { (1...160).contains($0.count) ? $0 : nil }
+            throw PayError.refused(reason ?? "The bank refused the request (HTTP \(code))")
+        }
+        guard (200...299).contains(code) else { throw PayError.message("The bank had a problem (HTTP \(code))") }
         if text.isEmpty { return [:] }
         guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
             throw PayError.message("Unexpected response from the bank")
@@ -462,16 +547,22 @@ final class BmlCardPayClient {
         return json
     }
 
-    private func getText(_ url: String) async throws -> String {
-        let (code, text, _) = try await send(try htmlGET(url))
-        if code == 403 || code == 503 { throw PayError.cloudflare }
-        return text
+    private struct Page {
+        let url: URL
+        let html: String
     }
 
-    private func postForm(_ form: AcsForm) async throws -> String {
-        let (code, text, _) = try await send(try htmlPOSTRequest(form))
+    private func load(_ request: URLRequest) async throws -> Page {
+        let (code, text, url) = try await send(request)
         if code == 403 || code == 503 { throw PayError.cloudflare }
-        return text
+        guard (200...299).contains(code), let url = url ?? request.url else {
+            throw PayError.message("The card's bank had a problem (HTTP \(code))")
+        }
+        return Page(url: url, html: text)
+    }
+
+    private func postForm(_ form: AcsForm) async throws -> Page {
+        try await load(try htmlPOSTRequest(form))
     }
 
     private func htmlGET(_ url: String) throws -> URLRequest {
@@ -483,16 +574,22 @@ final class BmlCardPayClient {
     }
 
     private func htmlPOSTRequest(_ form: AcsForm) throws -> URLRequest {
-        guard let u = URL(string: form.action) else { throw PayError.message("Bad authentication URL") }
-        var req = URLRequest(url: u)
+        var req = URLRequest(url: form.action)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        var comps = URLComponents()
-        comps.queryItems = form.fields.map { URLQueryItem(name: $0.key, value: $0.value) }
-        req.httpBody = (comps.percentEncodedQuery ?? "").data(using: .utf8)
+        req.httpBody = Data(form.fields.map { "\(Self.formEncode($0.key))=\(Self.formEncode($0.value))" }
+            .joined(separator: "&").utf8)
         return req
     }
+
+    /// `URLComponents` leaves "+" as it is, which a form reads as a space.
+    private static func formEncode(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: formSafe) ?? ""
+    }
+
+    private static let formSafe = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._*")
 
     /// Returns (statusCode, bodyText, finalURL). Throws `.cloudflare` only where
     /// a caller maps it; transport errors propagate.
@@ -560,12 +657,10 @@ final class BmlCardPayClient {
 
     // MARK: - Constants
 
-    private static let apiBase = "https://api.merchants.bankofmaldives.com.mv"
-    private static let pageOrigin = "https://transaction.merchants.bankofmaldives.com.mv"
+    private static let ownCheckHost = "acs.bankofmaldives.com.mv"
     private static let payerSessionCookie = "pp_payer_session"
     private static let appDataPrefix = "window.appData = "
     private static let browserUA = "Mozilla/5.0 (Android 14; Mobile; rv:150.0) Gecko/150.0 Firefox/150.0"
-    private static let pollNanos: UInt64 = 5_000_000_000
     private static let maxPolls = 10
     private static let returnAttempts = 3
     private static let maxAutoSubmits = 2
@@ -598,32 +693,47 @@ private extension Dictionary where Key == String, Value == Any {
     }
 }
 
+/// Stops at the first redirect that leaves a host, and keeps where it was going.
+private final class RedirectStop: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let host: String
+    private(set) var target: URL?
+
+    init(leaving host: String) { self.host = host }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        guard let url = request.url, url.host != host else { return request }
+        target = url
+        return nil
+    }
+}
+
 /// One `application/x-www-form-urlencoded` form scraped from an ACS HTML page:
 /// its POST target plus every `<input>` name/value. `fields` is mutable so the
 /// caller can set the chosen channel and OTP before re-submitting.
 final class AcsForm {
-    let action: String
+    let action: URL
     var fields: [String: String]
 
-    private init(action: String, fields: [String: String]) {
+    private init(action: URL, fields: [String: String]) {
         self.action = action
         self.fields = fields
     }
 
     private static let form = try! NSRegularExpression(pattern: #"<form\b[^>]*>"#, options: .caseInsensitive)
-    private static let action = try! NSRegularExpression(pattern: #"action\s*=\s*["']([^"']+)["']"#, options: .caseInsensitive)
+    private static let action = try! NSRegularExpression(pattern: #"\saction\s*=\s*["']([^"']+)["']"#, options: .caseInsensitive)
     private static let input = try! NSRegularExpression(pattern: #"<input\b[^>]*>"#, options: .caseInsensitive)
-    private static let name = try! NSRegularExpression(pattern: #"name\s*=\s*["']([^"']+)["']"#, options: .caseInsensitive)
-    private static let value = try! NSRegularExpression(pattern: #"value\s*=\s*["']([^"']*)["']"#, options: .caseInsensitive)
+    private static let name = try! NSRegularExpression(pattern: #"\sname\s*=\s*["']([^"']+)["']"#, options: .caseInsensitive)
+    private static let value = try! NSRegularExpression(pattern: #"\svalue\s*=\s*(?:"([^"]*)"|'([^']*)')"#, options: .caseInsensitive)
 
-    /// The first `<form>` and its inputs. The form's `action` is used if present,
-    /// else `defaultAction` (the ACS sets it via JS to the current creq URL).
-    static func parse(_ html: String, defaultAction: String?) -> AcsForm? {
+    /// The first `<form>` and the page's inputs. It posts back to `pageURL` if it
+    /// names no target (the ACS sets that by script).
+    static func parse(_ html: String, pageURL: URL) -> AcsForm? {
         let whole = NSRange(html.startIndex..., in: html)
         guard let formMatch = form.firstMatch(in: html, range: whole),
               let formTag = capture(form, in: html, match: formMatch, group: 0) else { return nil }
-        let act = firstCapture(action, in: formTag) ?? defaultAction
-        guard let act, !act.isEmpty else { return nil }
+        let named = firstCapture(action, in: formTag).map(unescape)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let act = named.isEmpty ? pageURL : URL(string: named, relativeTo: pageURL)?.absoluteURL else { return nil }
 
         var fields: [String: String] = [:]
         for m in input.matches(in: html, range: whole) {
@@ -631,7 +741,7 @@ final class AcsForm {
                   let n = firstCapture(name, in: tag) else { continue }
             fields[unescape(n)] = unescape(firstCapture(value, in: tag) ?? "")
         }
-        return AcsForm(action: unescape(act), fields: fields)
+        return AcsForm(action: act, fields: fields)
     }
 
     /// The channel radio options (`destValue` values) offered by a picker page.
@@ -641,7 +751,7 @@ final class AcsForm {
         for m in input.matches(in: html, range: whole) {
             guard let tag = capture(input, in: html, match: m, group: 0),
                   firstCapture(name, in: tag) == "destValue",
-                  let v = firstCapture(value, in: tag), !v.isEmpty, !seen.contains(v) else { continue }
+                  let v = firstCapture(value, in: tag).map(unescape), !v.isEmpty, !seen.contains(v) else { continue }
             seen.append(v)
         }
         return seen.map { BmlCardPayClient.Channel(value: $0, label: label(for: $0)) }
@@ -665,16 +775,42 @@ final class AcsForm {
 
     private static func firstCapture(_ re: NSRegularExpression, in s: String) -> String? {
         let whole = NSRange(s.startIndex..., in: s)
-        guard let m = re.firstMatch(in: s, range: whole), let r = Range(m.range(at: 1), in: s) else { return nil }
-        return String(s[r])
+        guard let m = re.firstMatch(in: s, range: whole) else { return nil }
+        return (1..<m.numberOfRanges).lazy.compactMap { Range(m.range(at: $0), in: s) }.first.map { String(s[$0]) }
     }
 
     private static func unescape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#34;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
+        guard s.contains("&") else { return s }
+        var out = ""
+        var rest = s[...]
+        while let amp = rest.firstIndex(of: "&") {
+            out += rest[..<amp]
+            rest = rest[amp...]
+            if let end = rest.prefix(10).firstIndex(of: ";"),
+               let character = entity(rest[rest.index(after: amp)..<end]) {
+                out.append(character)
+                rest = rest[rest.index(after: end)...]
+            } else {
+                out.append("&")
+                rest = rest.dropFirst()
+            }
+        }
+        return out + rest
+    }
+
+    /// Base64 values often arrive with "+" and "=" written as "&#x2B;" and "&#61;".
+    private static func entity(_ name: Substring) -> Character? {
+        switch name.lowercased() {
+        case "amp": return "&"
+        case "quot": return "\""
+        case "apos": return "'"
+        case "lt": return "<"
+        case "gt": return ">"
+        case let code where code.hasPrefix("#x"):
+            return UInt32(code.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map(Character.init)
+        case let code where code.hasPrefix("#"):
+            return UInt32(code.dropFirst()).flatMap(Unicode.Scalar.init).map(Character.init)
+        default: return nil
+        }
     }
 }

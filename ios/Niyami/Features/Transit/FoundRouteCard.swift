@@ -18,7 +18,7 @@ struct FoundRouteCard: View {
     let ticket: TicketRequest
     let onFollow: () -> Void
 
-    static let height: CGFloat = 80
+    static let height: CGFloat = 72
 
     var body: some View {
         HStack(spacing: 12) {
@@ -26,18 +26,18 @@ struct FoundRouteCard: View {
                 HStack(spacing: 14) {
                     Text(line.number).font(.app(15, .bold)).foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.7)
-                        .padding(.horizontal, 6).frame(width: 52, height: 52)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(rtlHex: line.color)))
+                        .padding(.horizontal, 6).frame(width: 46, height: 46)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(rtlHex: line.color)))
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(timing).font(.app(17, .bold)).foregroundStyle(Theme.ink)
+                            Text(timing).font(.app(16, .semibold)).foregroundStyle(HomeStyle.ink)
                                 .contentTransition(.numericText())
                             if isFollowing {
-                                Image(systemName: "location.fill").font(.app(11)).foregroundStyle(Theme.accent)
+                                Image(systemName: "location.fill").font(.app(11)).foregroundStyle(HomeStyle.sky)
                                     .transition(.scale.combined(with: .opacity))
                             }
                         }
-                        Text(stop).font(.app(13, .medium)).foregroundStyle(Theme.inkDim)
+                        Text(stop).font(.app(13, .medium)).foregroundStyle(HomeStyle.dim)
                     }
                     .lineLimit(1).minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
@@ -50,13 +50,13 @@ struct FoundRouteCard: View {
 
             NavigationLink(value: TransitDestination.ticket(ticket)) {
                 Text("Ticket").font(.app(14, .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 18).frame(height: 44)
-                    .background(Capsule().fill(Theme.accent))
+                    .padding(.horizontal, 18).frame(height: 40)
+                    .background(Capsule().fill(HomeStyle.ink))
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 14).frame(height: Self.height)
-        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.surface))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.surface))
         .shadow(color: .black.opacity(0.10), radius: 14, y: 5)
         .animation(.easeOut(duration: 0.2), value: isFollowing)
         .animation(.easeOut(duration: 0.2), value: timing)

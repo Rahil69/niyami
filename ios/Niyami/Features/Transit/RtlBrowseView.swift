@@ -33,19 +33,15 @@ struct RtlHubView: View {
     @Binding var mapOpen: Bool
     /// On screen, rather than kept ready behind another service.
     let isActive: Bool
+    /// Its form is up, or on its way there.
+    let isShown: Bool
     @State private var picked: RtlMode = .bus
     @State private var store = RtlStore.shared
     @State private var location = LocationProvider.shared
 
-    /// Without a location everything falls back to Greater Malé, which has them.
-    private var hasFerries: Bool {
-        if let here = location.coordinate { return store.hasFerries(near: here) }
-        return !store.ferries.isEmpty
-    }
-
     var body: some View {
         NavigationStack {
-            RtlLanding(service: $service, picked: $picked, mapOpen: $mapOpen, hasFerries: hasFerries)
+            RtlLanding(service: $service, picked: $picked, mapOpen: $mapOpen, hasFerries: store.hasFerriesHere, isShown: isShown)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: TransitDestination.self) { dest in
                     switch dest {
@@ -63,17 +59,41 @@ struct RtlHubView: View {
     }
 }
 
+/// Moves along with the flight form while one turns into the other. The card is
+/// UIKit, which the switch's own animation doesn't get through, so this has its own.
+private struct Arriving: ViewModifier {
+    let isShown: Bool
+    /// How far up it starts, where the flight form is.
+    var drop: CGFloat = 0
+    var fades = false
+    @State private var isThere: Bool
+
+    init(isShown: Bool, drop: CGFloat = 0, fades: Bool = false) {
+        self.isShown = isShown
+        self.drop = drop
+        self.fades = fades
+        _isThere = State(initialValue: isShown)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(fades && !isThere ? 0 : 1)
+            .offset(y: isThere ? 0 : -drop)
+            .onChange(of: isShown) { withAnimation(HomeStyle.morph) { isThere = isShown } }
+    }
+}
+
 /// Bus ↔ Ferry switch for the RTL hub.
 struct RtlModePicker: View {
     @Binding var mode: RtlMode
 
     var body: some View {
-        HStack(spacing: 6) {
-            segment("Bus", "bus.fill", .bus)
-            segment("Ferry", "ferry.fill", .ferry)
+        HStack(spacing: 4) {
+            segment("Bus", "bus", .bus)
+            segment("Ferry", "ferry", .ferry)
         }
-        .padding(5)
-        .background(Capsule().fill(Theme.surfaceHi))
+        .padding(4)
+        .background(Capsule().fill(HomeStyle.wash))
     }
 
     private func segment(_ title: String, _ icon: String, _ value: RtlMode) -> some View {
@@ -81,13 +101,14 @@ struct RtlModePicker: View {
         return Button {
             withAnimation(.easeInOut(duration: 0.18)) { mode = value }
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon).font(.app(14, .semibold))
-                Text(title).font(.app(15, .semibold))
+            HStack(spacing: 7) {
+                Image(systemName: icon).font(.app(13))
+                Text(title).font(.app(14, .medium))
             }
-            .foregroundStyle(active ? .white : Theme.inkDim)
-            .frame(maxWidth: .infinity).padding(.vertical, 11)
-            .background(Capsule().fill(active ? Theme.accent : .clear))
+            .foregroundStyle(active ? .white : HomeStyle.ink)
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .background(Capsule().fill(active ? HomeStyle.ink : .clear))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -102,10 +123,11 @@ private struct RtlLanding: View {
     @Binding var picked: RtlMode
     @Binding var mapOpen: Bool
     let hasFerries: Bool
+    let isShown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var store = RtlStore.shared
     @State private var location = LocationProvider.shared
-    @State private var wallet = TicketStore.shared
 
     /// Everywhere From / To can be, given where you are.
     @State private var places: [TravelPlace] = []
@@ -132,7 +154,6 @@ private struct RtlLanding: View {
     /// What the current suggestion was made for, so coming back doesn't redo it.
     @State private var suggestedFor: [String] = []
     @State private var progress = MapCardProgress()
-    @State private var selectedTicket: Ticket?
     @State private var sheet: Sheet?
 
     enum Sheet: Int, Identifiable { case from, to, passengers, date; var id: Int { rawValue } }
@@ -146,7 +167,7 @@ private struct RtlLanding: View {
     /// The bottom bar floats over the last stretch of the card.
     private static let bottomBar: CGFloat = 138
     /// Pulled down, the card still shows From / To, and the switch if there is one.
-    private var peek: CGFloat { (hasFerries ? 220 : 168) + (showsNames ? 26 : 0) }
+    private var peek: CGFloat { (hasFerries ? 178 : 124) + (showsNames ? 20 : 0) }
     /// Islands are named under their code; single stops are just the code.
     private var showsNames: Bool { places.contains { $0.island != nil } }
 
@@ -162,7 +183,7 @@ private struct RtlLanding: View {
                 }
             }
             VStack(spacing: 0) {
-                ServiceTabBar(selection: $service, overMap: true)
+                ServiceTabBar(selection: $service)
                     .padding(.horizontal, Theme.Metric.gutter)
                     .padding(.top, 8).padding(.bottom, 4)
                     .background(HeaderCover(progress: progress))
@@ -171,7 +192,6 @@ private struct RtlLanding: View {
             }
         }
         .sheet(item: $sheet) { sheetContent($0) }
-        .sheet(item: $selectedTicket) { TicketSheet(ticket: $0) }
         // Before the first frame, so the page never shows up empty.
         .onChange(of: suggestionKey, initial: true) { updatePlaces() }
         .task(id: suggestionKey) { await waitForLocation() }
@@ -181,25 +201,32 @@ private struct RtlLanding: View {
     }
 
     private var page: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: HomeStyle.gap) {
             VStack(spacing: 0) {
                 grabber
                 if hasFerries { RtlModePicker(mode: $picked) }
             }
+            .modifier(Arriving(isShown: isShown, fades: true))
+            form.modifier(Arriving(isShown: isShown, drop: reduceMotion ? 0 : store.formDrop))
+        }
+        .padding(.horizontal, Theme.Metric.gutter)
+        .padding(.bottom, Self.bottomBar)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var form: some View {
+        VStack(spacing: HomeStyle.gap) {
             routeCard
-            optionTiles.padding(.top, -8)
-            searchButton
+            fields
+            searchButton.padding(.top, 4)
             if noRoute {
                 Text("No direct route between these places")
                     .font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                     .frame(maxWidth: .infinity)
             }
-            WalletStack(tickets: wallet.tickets.sorted { $0.date < $1.date }) { selectedTicket = $0 }
-                .padding(.top, 12)
+            ActiveTickets()
+                .padding(.top, 14)
         }
-        .padding(.horizontal, Theme.Metric.gutter)
-        .padding(.bottom, Self.bottomBar)
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var grabber: some View {
@@ -263,19 +290,19 @@ private struct RtlLanding: View {
         suggestedFor = key
     }
 
-    // MARK: Option tiles — trip type / passengers / date
+    // MARK: Trip type / passengers / date
 
-    private var optionTiles: some View {
-        HStack(spacing: 12) {
-            Button {
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { trip = trip == .round ? .single : .round }
-            } label: { tripTile }.buttonStyle(.plain)
-            Button { sheet = .passengers } label: {
-                tile("person.2", "\(count) \(count == 1 ? "Person" : "People")")
-            }.buttonStyle(.plain)
-            Button { sheet = .date } label: {
-                tile("calendar", dateText)
-            }.buttonStyle(.plain)
+    private var fields: some View {
+        VStack(spacing: HomeStyle.gap) {
+            HStack(spacing: HomeStyle.gap) {
+                HomeField(label: "Trip", icon: "arrow.left.arrow.right",
+                          value: trip == .round ? "Return" : "One way", isTurned: trip == .round) {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { trip = trip == .round ? .single : .round }
+                }
+                HomeField(label: "Passengers", icon: "person.2",
+                          value: "\(count) \(count == 1 ? "Person" : "People")") { sheet = .passengers }
+            }
+            HomeField(label: "Departing on", icon: "calendar", value: dateText, showsArrow: true) { sheet = .date }
         }
     }
 
@@ -284,40 +311,11 @@ private struct RtlLanding: View {
         return Self.dateFmt.string(from: date)
     }
 
-    private var tripTile: some View {
-        let isReturn = trip == .round
-        return VStack(spacing: 10) {
-            Image(systemName: "arrow.left.arrow.right").font(.app(19, .light)).foregroundStyle(Theme.inkDim)
-                .rotationEffect(.degrees(isReturn ? 180 : 0))
-                .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
-            ZStack {
-                Text(isReturn ? "Return" : "One way")
-                    .font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-                    .id(isReturn)
-                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
-                                            removal: .move(edge: .bottom).combined(with: .opacity)))
-            }
-            .frame(height: 18).clipped()
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 20)
-        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
-    }
-
-    private func tile(_ icon: String, _ value: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.app(19, .light)).foregroundStyle(Theme.inkDim)
-                .frame(width: 44, height: 44).background(Circle().fill(Theme.surfaceHi))
-            Text(value).font(.app(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 20)
-        .background(ConcaveCard(cornerRadius: 16).fill(Theme.surface))
-    }
-
     private var searchButton: some View {
         Button { Task { await search() } } label: {
             if searching { ProgressView().tint(.white) } else { Text(mode.searchTitle) }
         }
-        .buttonStyle(BeaconButtonStyle(enabled: canSearch))
+        .buttonStyle(HomeButtonStyle(enabled: canSearch))
         .disabled(!canSearch || searching)
     }
 
@@ -414,6 +412,7 @@ private struct RtlLanding: View {
             line: line, timing: timing(of: line), stop: boarding(line)?.name ?? line.name,
             isFollowing: isShown && following != nil, canFollow: isShown && nearestBus != nil,
             ticket: TicketRequest(lineId: line.id, from: from?.name ?? "", to: to?.name ?? "",
+                                  shortFrom: from?.code ?? "", shortTo: to?.code ?? "",
                                   count: count, isReturn: trip == .round)
         ) {
             if isShown { following = following == nil ? nearestBus?.id : nil } else { show(line) }
@@ -513,7 +512,7 @@ private struct RtlLanding: View {
     }
 
     private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d-M-yy"; return f
+        let f = DateFormatter(); f.dateFormat = "d MMM yyyy"; return f
     }()
 
     /// RTL's timetable is in Maldives time, wherever the phone thinks it is.
@@ -542,7 +541,7 @@ private struct HeaderCover: View {
     let progress: MapCardProgress
 
     var body: some View {
-        Theme.canvas
+        HomeStyle.page
             .opacity(1 - min(progress.value * 4, 1))
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)

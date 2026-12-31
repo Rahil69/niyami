@@ -186,12 +186,12 @@ actor RtlClient: RtlTransport {
             booking["sourceCode"] = from
             booking["destinationCode"] = to
         }
-        guard let b = try await request(checkout.book, body: booking) as? [String: Any],
+        guard let b = try await request(checkout.book, body: booking, timeout: 45) as? [String: Any],
               let rawId = RtlReply.bookingId(b) else { throw TransportError.unexpected }
 
         // A new card that isn't saved — what RTL's site sends for a guest.
         let payment: [String: Any] = ["bookingId": rawId, "tokenize": 0, "cardId": NSNull(), "paymentType": 1]
-        guard let p = try await request(checkout.pay, body: payment) as? [String: Any],
+        guard let p = try await request(checkout.pay, body: payment, timeout: 45) as? [String: Any],
               let url = RtlReply.paymentURL(p) else { throw TransportError.unexpected }
 
         return PlacedOrder(bookingId: RtlReply.stringValue(rawId), paymentURL: url)

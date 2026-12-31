@@ -21,7 +21,7 @@ flight search is the home.
 
 - **Flights** — Maldivian's search → book → pay flow.
 - **RTL** — `RtlHubView`, the flight search page for buses: the same `RouteCard`
-  with three-letter codes, tiles, Search, wallet. The page is a card (`MapCard`)
+  with three-letter codes, tiles, Search, active tickets. The page is a card (`MapCard`)
   over a full-screen map: pull it down from the top and the map is behind it, while
   the service bar stays put and the bottom bar hides. A search that finds a route pulls it down for you,
   keeping the zoom, with the route, its live buses and a **Ticket** button.
@@ -160,7 +160,8 @@ shared Bank of Maldives card client (`BmlCardPayClient`, already on iOS).
       yet run with a real order.
 - [ ] **4b — Ferry booking.** Atoll `ferrySchedules`/`liveFerries`/`track`, plus
       `FerryBooking`: journeys, seat selection, hold, passenger check, pay.
-- [ ] **5 — Wallet.** Saved RTL tickets with QR codes, alongside flight tickets.
+- [x] **5 — Tickets.** Saved RTL tickets with QR codes, alongside flight tickets, on the
+  home pages (`ActiveTickets`) and in Activity.
 
 ## Testing note
 

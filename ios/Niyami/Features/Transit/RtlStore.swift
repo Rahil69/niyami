@@ -154,3 +154,15 @@ extension Color {
         self.init(hex: UInt(s, radix: 16) ?? 0x0B57D0)
     }
 }
+
+extension RtlStore {
+    /// Without a location everything falls back to Greater Malé, which has them.
+    var hasFerriesHere: Bool {
+        if let here = LocationProvider.shared.coordinate { return hasFerries(near: here) }
+        return !ferries.isEmpty
+    }
+
+    /// How much lower RTL's form sits than the flight one: its handle, and the
+    /// Bus / Ferry switch when there is one.
+    var formDrop: CGFloat { hasFerriesHere ? 56 : 14 }
+}

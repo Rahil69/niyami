@@ -12,6 +12,7 @@ import SwiftUI
 /// device; the 3-D Secure code is entered in a sheet when the bank sends it.
 struct CardPaymentView: View {
     @Bindable var vm: BookingViewModel
+    @State private var showsBankPage = false
 
     var body: some View {
         Form {
@@ -33,6 +34,10 @@ struct CardPaymentView: View {
             titleVisibility: .visible
         ) { channelButtons }
         .sheet(isPresented: $vm.showOTP) { OTPSheet(vm: vm) }
+        .fullScreenCover(item: $vm.check) { BankCheckView(page: $0, onEnd: vm.endCheck) }
+        .sheet(isPresented: $showsBankPage, onDismiss: { Task { await vm.leftBankPage() } }) {
+            if let url = vm.bankPageURL { BankPageView(url: url).ignoresSafeArea() }
+        }
     }
 
     @ViewBuilder
@@ -73,9 +78,14 @@ struct CardPaymentView: View {
     }
 
     private var payBar: some View {
-        Button { Task { await vm.payByCard() } } label: { payLabel }
-            .buttonStyle(BeaconButtonStyle(enabled: !vm.booking && vm.cardFormValid))
-            .disabled(vm.booking || !vm.cardFormValid)
+        VStack(spacing: 8) {
+            Button { Task { await vm.payByCard() } } label: { payLabel }
+                .buttonStyle(BeaconButtonStyle(enabled: !vm.booking && vm.cardFormValid))
+                .disabled(vm.booking || !vm.cardFormValid)
+            Button("Pay on the bank's page instead") { showsBankPage = true }
+                .font(.app(14, .semibold)).frame(minHeight: 32)
+                .disabled(vm.booking)
+        }
             .padding(.horizontal, Theme.Metric.gutter)
             .padding(.vertical, 12)
             .background(.ultraThinMaterial)
