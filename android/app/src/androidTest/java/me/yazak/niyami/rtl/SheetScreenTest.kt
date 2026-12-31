@@ -59,6 +59,17 @@ class SheetScreenTest {
         ui.onNodeWithContentDescription("Taxi").performClick()
         settle()
         ui.onNodeWithText("Where to?").assertIsDisplayed()
+        // Places are chosen as for buses: from a box, in a sheet over the page.
+        ui.onNodeWithText("To").performClick()
+        settle()
+        waitFor("Choose on the map")
+        // Until the sheet is all the way up.
+        repeat(3) { settle() }
+        ui.onNodeWithText("Choose on the map").assertIsDisplayed()
+        ui.onNodeWithText("Where to?").assertExists()
+        ui.onNodeWithContentDescription("Close").performClick()
+        settle()
+        ui.onNodeWithText("Choose on the map").assertDoesNotExist()
         ui.onNodeWithContentDescription("Search route, stop or island").assertDoesNotExist()
         ui.onNodeWithContentDescription("RTL").performClick()
         settle()

@@ -234,43 +234,55 @@ fun ColumnScope.PlaceList(
 ) {
     var query by remember { mutableStateOf("") }
     val shown = remember(query, options) { query.trim().let { typed -> if (typed.isEmpty()) options else options.filter { find(typed, it) } } }
-    BasicTextField(
-        query, { query = it },
-        Modifier.fillMaxWidth().padding(horizontal = Theme.gutter).semantics { contentDescription = search },
-        singleLine = true,
-        textStyle = Theme.sans(15, FontWeight.Normal).copy(color = HomeStyle.ink),
-        cursorBrush = SolidColor(HomeStyle.sky),
-        decorationBox = { field ->
-            Row(Modifier.fillMaxWidth().homeBox(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = HomeStyle.dim)
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text(search, style = Theme.sans(15, FontWeight.Normal), color = HomeStyle.dim)
-                    field()
-                }
-                if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.size(20.dp)) { Icon(Icons.Default.Cancel, "Clear", tint = HomeStyle.dim) }
-            }
-        },
-    )
+    HomeSearch(query, { query = it }, search)
     val state = rememberLazyListState((options.indexOfFirst { it.id == selected } - 3).coerceAtLeast(0))
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state, PaddingValues(start = Theme.gutter, end = Theme.gutter, top = 6.dp, bottom = 24.dp)) {
         items(shown, key = { it.id }) { place ->
             val isOn = place.id == selected
-            Row(
-                Modifier.fillMaxWidth().selectable(isOn, role = Role.Button) { onPick(place.id) }.padding(vertical = 10.dp),
-                Arrangement.spacedBy(14.dp),
-                Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(56.dp, 40.dp).background(if (isOn) HomeStyle.sky else HomeStyle.wash, RoundedCornerShape(12.dp)), Alignment.Center) {
-                    Text(place.code, color = if (isOn) Color.White else HomeStyle.ink, style = Theme.heading(14), maxLines = 1, softWrap = false)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(place.name, style = Theme.sans(15, FontWeight.Medium), color = HomeStyle.ink)
-                    place.detail?.let { Text(it, style = Theme.sans(13, FontWeight.Normal), color = HomeStyle.dim) }
-                }
-                if (isOn) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = HomeStyle.sky)
+            PlaceRow(place.name, place.detail, isOn, onClick = { onPick(place.id) }) {
+                Text(place.code, color = it, style = Theme.heading(14), maxLines = 1, softWrap = false)
             }
-            HorizontalDivider(color = HomeStyle.line)
         }
         if (shown.isEmpty()) item { Text(nothing, Modifier.fillMaxWidth().padding(top = 28.dp), HomeStyle.dim, style = Theme.sans(14, FontWeight.Normal), textAlign = TextAlign.Center) }
     }
+}
+
+/** The search box on top of a list of places. */
+@Composable
+fun HomeSearch(query: String, onChange: (String) -> Unit, label: String) = BasicTextField(
+    query, onChange,
+    Modifier.fillMaxWidth().padding(horizontal = Theme.gutter).semantics { contentDescription = label },
+    singleLine = true,
+    textStyle = Theme.sans(15, FontWeight.Normal).copy(color = HomeStyle.ink),
+    cursorBrush = SolidColor(HomeStyle.sky),
+    decorationBox = { field ->
+        Row(Modifier.fillMaxWidth().homeBox(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = HomeStyle.dim)
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text(label, style = Theme.sans(15, FontWeight.Normal), color = HomeStyle.dim)
+                field()
+            }
+            if (query.isNotEmpty()) IconButton({ onChange("") }, Modifier.size(20.dp)) { Icon(Icons.Default.Cancel, "Clear", tint = HomeStyle.dim) }
+        }
+    },
+)
+
+/** A place in a list, with a [sign] such as its code in front. The sign is given its colour. */
+@Composable
+fun PlaceRow(name: String, detail: String? = null, isOn: Boolean = false, enabled: Boolean = true, onClick: () -> Unit, sign: @Composable (Color) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(isOn, enabled, role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(56.dp, 40.dp).background(if (isOn) HomeStyle.sky else HomeStyle.wash, RoundedCornerShape(12.dp)), Alignment.Center) {
+            sign(if (isOn) Color.White else HomeStyle.ink)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(name, style = Theme.sans(15, FontWeight.Medium), color = HomeStyle.ink)
+            detail?.let { Text(it, style = Theme.sans(13, FontWeight.Normal), color = HomeStyle.dim) }
+        }
+        if (isOn) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = HomeStyle.sky)
+    }
+    HorizontalDivider(color = HomeStyle.line)
 }

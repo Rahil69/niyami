@@ -1,7 +1,7 @@
 package me.yazak.niyami.rtl
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,10 +30,10 @@ import me.yazak.niyami.rtl.domain.Matcher
 import me.yazak.niyami.rtl.domain.Service
 import me.yazak.niyami.rtl.domain.Stop
 import me.yazak.niyami.rtl.domain.Vehicle
+import me.yazak.niyami.rtl.domain.shortCode
 import me.yazak.niyami.rtl.domain.stopName
 import me.yazak.niyami.support.BOTTOM_BAR
 import me.yazak.niyami.support.HomeStyle
-import me.yazak.niyami.support.Theme
 import me.yazak.niyami.taxi.data.TaxiPlace
 import me.yazak.niyami.taxi.data.TaxiPoint
 import me.yazak.niyami.taxi.data.TripStage
@@ -79,7 +77,8 @@ internal fun taxiScene(taxi: TaxiModel, here: LngLat?): MapScene {
             // Moving the map would take it away from what is being tapped.
             taxi.onMap -> null
             trip != null -> Focus("taxi ${trip.id} ${trip.stage} ${driver != null}", points + listOfNotNull(driver))
-            points.isNotEmpty() -> Focus("taxi $points ${road != null}", points + road.orEmpty())
+            // Once more with the fares, as the sheet then covers more of the map.
+            points.isNotEmpty() -> Focus("taxi $points ${road != null} ${taxi.vehicles != null}", points + road.orEmpty())
             here != null && isNearTaxis(here.toTaxi()) -> Focus("taxi me", listOf(here), around = true)
             else -> Focus("taxi male", listOf(MALE_CITY), around = true)
         },
@@ -92,24 +91,25 @@ internal fun TaxiHome(taxi: TaxiModel, arrival: () -> Float, top: Dp, onCovered:
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val keyboard = with(density) { WindowInsets.ime.getBottom(density).toDp() }
-        val foot = if (keyboard > 0.dp) 8.dp else BOTTOM_BAR + 8.dp
-        val room = maxHeight - top - foot
+        val room = maxHeight - top - BOTTOM_BAR
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .onSizeChanged { onCovered(with(density) { it.height.toDp() }) }
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(start = 12.dp, end = 12.dp, bottom = foot)
-                .widthIn(max = 520.dp)
                 .graphicsLayer { alpha = ((arrival() - .6f) / .4f).coerceIn(0f, 1f) },
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (keyboard == 0.dp) credit()
-            Surface(
-                Modifier.fillMaxWidth().heightIn(max = minOf(room * 0.62f, room - keyboard - 16.dp).coerceAtLeast(160.dp)),
-                shape = RoundedCornerShape(Theme.cardRadius),
-                color = HomeStyle.page,
-                border = BorderStroke(1.dp, HomeStyle.line),
-            ) { TaxiPanel(taxi) }
+            if (keyboard == 0.dp) Box(Modifier.padding(horizontal = 12.dp)) { credit() }
+            // The same sheet as for buses and ferries, down to the edge of the screen.
+            Surface(Modifier.fillMaxWidth(), shape = SheetShape, color = HomeStyle.page) {
+                TaxiPanel(
+                    taxi,
+                    ::shortCode,
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(bottom = if (keyboard > 0.dp) 0.dp else BOTTOM_BAR)
+                        .heightIn(max = minOf(room * 0.76f, room - keyboard - 16.dp).coerceAtLeast(160.dp)),
+                )
+            }
         }
     }

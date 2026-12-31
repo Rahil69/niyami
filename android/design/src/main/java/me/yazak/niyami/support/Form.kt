@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
@@ -103,6 +106,13 @@ private fun FormRow(modifier: Modifier = Modifier, content: @Composable RowScope
 fun ValueRow(label: String, value: String) = FormRow {
     Text(label, style = Theme.body, color = Theme.inkDim)
     Text(value, Modifier.weight(1f), style = Theme.body, textAlign = TextAlign.End)
+}
+
+/** Leads to another page. */
+@Composable
+fun LinkRow(label: String, onClick: () -> Unit) = FormRow(Modifier.clickable(role = Role.Button, onClick = onClick)) {
+    Text(label, Modifier.weight(1f), style = Theme.body)
+    Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp), tint = Theme.inkDim)
 }
 
 @Composable
@@ -173,6 +183,9 @@ fun TextRow(
     enabled: Boolean = true,
     help: String? = null,
     format: VisualTransformation = VisualTransformation.None,
+    prefix: String? = null,
+    /** What the keyboard's own button does on the last row. */
+    onDone: (() -> Unit)? = null,
 ) {
     TextField(
         value, onChange,
@@ -180,8 +193,10 @@ fun TextRow(
             .semantics { if (autofill != null) contentType = autofill },
         enabled = enabled,
         label = { Text(label) },
+        prefix = prefix?.let { { Text(it) } },
         singleLine = true,
         visualTransformation = format,
+        keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions(onDone = { onDone() }),
         isError = hint != null,
         supportingText = (hint ?: help)?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(
@@ -189,6 +204,7 @@ fun TextRow(
             // Names, codes and numbers: a "correction" would only break them.
             autoCorrectEnabled = false,
             keyboardType = keyboard,
+            imeAction = if (onDone == null) ImeAction.Unspecified else ImeAction.Done,
         ),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = Color.Transparent,

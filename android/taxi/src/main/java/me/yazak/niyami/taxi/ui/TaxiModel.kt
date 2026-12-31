@@ -108,6 +108,7 @@ class TaxiModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun back() {
+        if (page == TaxiPage.SEARCH) dropEmptyStop()
         open(if (page == TaxiPage.TRIPS) TaxiPage.ACCOUNT else null)
     }
 
@@ -355,6 +356,7 @@ class TaxiModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopTapping() {
+        dropEmptyStop()
         onMap = false
         tapped = null
     }
@@ -400,6 +402,13 @@ class TaxiModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeStop(index: Int) = change(places.filterIndexed { at, _ -> at != index })
+
+    /** A stop that was added, and then not chosen after all. */
+    private fun dropEmptyStop() {
+        if (choosing in 1 until places.lastIndex && places[choosing] == null) removeStop(choosing)
+    }
+
+    fun swap() = change(places.reversed())
 
     /** An order that may have gone through keeps its key, so that trying again can't order a second taxi. */
     private var orderKey: String? = null

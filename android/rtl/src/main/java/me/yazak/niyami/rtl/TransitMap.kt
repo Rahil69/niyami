@@ -375,7 +375,9 @@ fun TransitMap(
         before = focus
         touched = false
         val padding = with(density) {
-            intArrayOf(56.dp.roundToPx(), (topInset + 40.dp).roundToPx(), 72.dp.roundToPx(), latestCovered.toInt() + 40.dp.roundToPx())
+            // Closer to the edges when a tall sheet leaves little of the map.
+            val margin = minOf(40.dp.toPx(), (view.height - topInset.toPx() - latestCovered) / 5).coerceAtLeast(0f).toInt()
+            intArrayOf(56.dp.roundToPx(), topInset.roundToPx() + margin, 72.dp.roundToPx(), latestCovered.toInt() + margin)
         }
         val spread = points.maxOf { metres(it, points.first()) }
         val update = if (spread < 200) {

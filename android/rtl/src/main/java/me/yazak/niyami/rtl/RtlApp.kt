@@ -111,6 +111,7 @@ import me.yazak.niyami.rtl.domain.isServed
 import me.yazak.niyami.rtl.domain.island
 import me.yazak.niyami.rtl.domain.metres
 import me.yazak.niyami.rtl.domain.networksOf
+import me.yazak.niyami.rtl.domain.shortCode
 import me.yazak.niyami.rtl.domain.stopName
 import me.yazak.niyami.rtl.domain.stopsOf
 import me.yazak.niyami.rtl.domain.title
@@ -121,9 +122,11 @@ import me.yazak.niyami.support.NiyamiScreen
 import me.yazak.niyami.support.Theme
 import me.yazak.niyami.taxi.ui.FollowTrip
 import me.yazak.niyami.taxi.ui.TaxiModel
+import me.yazak.niyami.taxi.ui.TaxiPage
 import me.yazak.niyami.taxi.ui.TaxiPages
 import me.yazak.niyami.taxi.ui.TaxiPanel
 import me.yazak.niyami.taxi.ui.TaxiPaymentScreen
+import me.yazak.niyami.taxi.ui.TaxiSearchSheet
 
 private const val MINUTE = 60_000L
 
@@ -165,7 +168,8 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
     LaunchedEffect(me.place) { taxi.here = me.place?.point?.toTaxi() }
     // Trips are followed whatever else is open.
     FollowTrip(taxi)
-    val taxiPage = taxis && taxi.page != null
+    // A place is chosen in a sheet over the page.
+    val taxiPage = taxis && taxi.page != null && taxi.page != TaxiPage.SEARCH
     val taxiCovers = taxiPage || taxi.payment != null
     LaunchedEffect(taxiCovers) { model.taxiOpen = taxiCovers }
     val mapCovered = !wide && (!onMap || taxiPage || (!taxis && screen is Screen.Home && sheet.rested == Rise.FULL && sheet.rise == Rise.FULL))
@@ -330,7 +334,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
         }
     }
 
-    val taxiPages: @Composable () -> Unit = { TaxiPages(taxi, found?.toTaxi(), findPlaces) }
+    val taxiPages: @Composable () -> Unit = { TaxiPages(taxi) }
 
     val paymentUrl = model.paymentUrl
     // Screen readers should not reach what is behind the payment.
@@ -405,7 +409,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
                     else if (taxiPage) taxiPages()
                     else Column(Modifier.fillMaxSize().background(HomeStyle.page).statusBarsPadding()) {
                         ServiceBar(ServiceTab.TAXI, onSelect = choose)
-                        TaxiPanel(taxi, Modifier.padding(bottom = BOTTOM_BAR))
+                        TaxiPanel(taxi, ::shortCode, Modifier.padding(bottom = BOTTOM_BAR))
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -458,6 +462,7 @@ fun RtlApp(onClose: () -> Unit, onFlights: () -> Unit = onClose, model: RtlModel
         }
     }
     if (paymentUrl != null) PaymentScreen(paymentUrl, line.data?.line, model)
+    if (taxis) TaxiSearchSheet(taxi, found?.toTaxi(), findPlaces)
     TaxiPaymentScreen(taxi)
 }
 

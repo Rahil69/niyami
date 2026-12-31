@@ -92,8 +92,11 @@ fun HomeTheme(content: @Composable () -> Unit) = MaterialTheme(
     typography = NiyamiTypography,
 ) { CompositionLocalProvider(LocalContentColor provides HomeStyle.ink, content = content) }
 
+/** A thin rounded outline. */
+fun Modifier.homeFrame() = clip(BoxShape).background(HomeStyle.page).border(1.dp, HomeStyle.line, BoxShape)
+
 /** A thin rounded outline around one thing that can be chosen. */
-fun Modifier.homeBox(onClick: (() -> Unit)? = null) = clip(BoxShape).background(HomeStyle.page).border(1.dp, HomeStyle.line, BoxShape)
+fun Modifier.homeBox(onClick: (() -> Unit)? = null) = homeFrame()
     .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
     .padding(horizontal = 14.dp, vertical = 12.dp)
 
@@ -178,8 +181,8 @@ fun RoundButton(icon: ImageVector, label: String, enabled: Boolean = true, onCli
     }
 }
 
-/** One thing to choose from a few. */
-class Choice<T>(val value: T, val title: String, val icon: Painter? = null, val detail: String? = null)
+/** One thing to choose from a few. [price] is at the end of its row. */
+class Choice<T>(val value: T, val title: String, val icon: Painter? = null, val detail: String? = null, val price: String? = null)
 
 @Composable
 fun <T> ChoiceList(choices: List<Choice<T>>, selected: T? = null, isSelected: (T) -> Boolean = { it == selected && selected != null }, onPick: (T) -> Unit) =
@@ -198,6 +201,7 @@ fun <T> ChoiceList(choices: List<Choice<T>>, selected: T? = null, isSelected: (T
                     Text(choice.title, style = Theme.sans(15, FontWeight.Medium), color = color)
                     choice.detail?.let { Text(it, style = Theme.sans(13, FontWeight.Normal), color = if (isOn) Color.White else HomeStyle.dim) }
                 }
+                choice.price?.let { Text(it, style = Theme.sans(15, FontWeight.SemiBold), color = color) }
                 if (isOn) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = color)
             }
         }

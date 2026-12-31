@@ -56,6 +56,14 @@ class TaxiFlowTest {
         main {
             assertNull(taxi.error)
             assertFalse("GetNearVehicles" in SafeTaxi.asked)
+            // A stop that is not chosen after all goes away again, and swapping turns the trip around.
+            taxi.addStop()
+            assertEquals(3, taxi.places.size)
+            taxi.back()
+            assertEquals(listOf(male, hulhumale), taxi.chosen)
+            taxi.swap()
+            assertEquals(listOf(hulhumale, male), taxi.chosen)
+            taxi.swap()
             taxi.identify()
             taxi.signIn("7000000")
         }
