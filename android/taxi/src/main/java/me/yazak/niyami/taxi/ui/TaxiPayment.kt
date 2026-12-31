@@ -54,6 +54,7 @@ import me.yazak.niyami.support.DialogAction
 import me.yazak.niyami.support.Form
 import me.yazak.niyami.support.FormSection
 import me.yazak.niyami.support.HomeDialog
+import me.yazak.niyami.support.HomeLink
 import me.yazak.niyami.support.NiyamiScreen
 import me.yazak.niyami.support.Notice
 import me.yazak.niyami.support.RowDivider
@@ -123,7 +124,8 @@ fun TaxiPaymentScreen(model: TaxiModel) {
 
 /** Malé Taxi's refund terms, which have to be agreed to before it makes the payment. */
 @Composable
-private fun Terms(payment: TaxiPayment, checkout: TaxiCheckout, close: () -> Unit) =
+private fun Terms(payment: TaxiPayment, checkout: TaxiCheckout, close: () -> Unit) {
+    var reading by remember { mutableStateOf(false) }
     NiyamiScreen("Payment", close, bottomBar = { BottomAction("Agree and continue", checkout::agree) }) { padding ->
         Form(padding) {
             FormSection {
@@ -131,9 +133,11 @@ private fun Terms(payment: TaxiPayment, checkout: TaxiCheckout, close: () -> Uni
                 RowDivider()
                 ValueRow("Pay Malé Taxi", money(payment.amount))
             }
-            FormSection("Refund terms") { Text(checkout.terms, Modifier.padding(16.dp), style = Theme.body, color = Theme.ink) }
+            HomeLink("By continuing you agree to the refund terms") { reading = true }
         }
     }
+    if (reading) HomeDialog("Refund terms", checkout.terms, cancel = "Close", onCancel = { reading = false })
+}
 
 @Composable
 private fun CardEntry(payment: TaxiPayment, checkout: TaxiCheckout, close: () -> Unit) {
