@@ -30,18 +30,13 @@ struct RtlTicketView: View {
         .navigationBarBackButtonHidden(model.busy)
         .task { if model.tickets == nil { await model.load() } }
         .overlay { if model.busy { BusyOverlay(text: model.payPage == nil ? "Placing your order…" : "Contacting your bank…") } }
-        .alert("Payment", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            Button("OK") { model.error = nil }
-        } message: { Text(model.error ?? "") }
-        .confirmationDialog("Where should the bank send your code?",
-                            isPresented: Binding(get: { model.pendingChannels != nil }, set: { _ in }),
-                            titleVisibility: .visible) {
-            ForEach(model.pendingChannels ?? []) { channel in
-                Button(channel.label) { model.submitChannel(channel.value) }
-            }
-            Button("Cancel", role: .cancel) { model.submitChannel(nil) }
+        .homeDialog(model.error.map { .notice("Payment", $0) { model.error = nil } })
+        .homeDialog(model.pendingChannels.map { channels in
+            .bankCode(channels, onPick: model.submitChannel)
+        })
+        .sheet(isPresented: $model.showOTP) {
+            CodeSheet(code: $model.otpCode, isRetry: model.otpRetry, onSubmit: model.submitOTP)
         }
-        .sheet(isPresented: $model.showOTP) { RtlOTPSheet(model: model) }
         .sheet(isPresented: $model.showsBankPage, onDismiss: { Task { await model.leftBankPage() } }) {
             if let url = model.bankPage { BankPageView(url: url).ignoresSafeArea() }
         }
@@ -89,11 +84,8 @@ struct RtlTicketView: View {
             }
             Group {
                 if (model.tickets?.types.count ?? 0) > 1 {
-                    Picker("Ticket", selection: $model.selectedCode) {
-                        ForEach(model.tickets?.types ?? [], id: \.code) { t in
-                            Text(t.name).tag(Optional(t.code))
-                        }
-                    }
+                    ChoiceRow(title: "Ticket", selection: $model.selectedCode,
+                              choices: (model.tickets?.types ?? []).map { Choice(value: Optional($0.code), title: $0.name) })
                 } else if let t = model.selectedType {
                     LabeledContent("Ticket", value: t.name)
                 }
@@ -101,7 +93,7 @@ struct RtlTicketView: View {
                     placePicker("From", selection: $model.fromCode)
                     placePicker("To", selection: $model.toCode)
                 }
-                Stepper("\(model.count) passenger\(model.count == 1 ? "" : "s")", value: $model.count, in: 1...model.maxTickets)
+CountRow(title: "Passengers", count: $model.count, range: 1...model.maxTickets)
             }
             .disabled(model.isOrdered)
         } footer: {
@@ -112,10 +104,7 @@ struct RtlTicketView: View {
     }
 
     private func placePicker(_ title: String, selection: Binding<String?>) -> some View {
-        Picker(title, selection: selection) {
-            Text("Select").tag(String?.none)
-            ForEach(model.places, id: \.code) { p in Text(p.name).tag(Optional(p.code)) }
-        }
+        ChoiceRow(title: title, selection: selection, choices: model.places.map { Choice(value: Optional($0.code), title: $0.name) })
     }
 
     private var cardSection: some View {
@@ -185,38 +174,6 @@ struct RtlTicketView: View {
                 .padding(.horizontal, Theme.Metric.gutter).padding(.vertical, 12)
                 .background(.ultraThinMaterial)
         }
-    }
-}
-
-/// One-time code entry for the bus payment's 3-D Secure step.
-private struct RtlOTPSheet: View {
-    @Bindable var model: RtlCheckoutModel
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Code", text: $model.otpCode)
-                        .keyboardType(.numberPad).textContentType(.oneTimeCode)
-                        .font(.title2.monospacedDigit())
-                } header: { Text("Enter the code") } footer: {
-                    Text(model.otpRetry
-                         ? "That code wasn't accepted. Check it (or wait for a new one) and try again."
-                         : "Your bank just sent a one-time code to confirm this payment.")
-                        .foregroundStyle(model.otpRetry ? Theme.accent : Theme.inkDim)
-                }.listRowBackground(Theme.surface)
-            }
-            .niyamiScreen()
-            .navigationTitle("Confirm payment").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.submitOTP(nil) } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Submit") { model.submitOTP(model.otpCode) }
-                        .disabled(model.otpCode.filter(\.isNumber).count < 4)
-                }
-            }
-        }
-        .interactiveDismissDisabled()
     }
 }
 

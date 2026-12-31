@@ -164,8 +164,8 @@ private struct RtlLanding: View {
     private var buses: [Vehicle] { searched.flatMap { live[$0.id]?.vehicles } ?? [] }
     private var canSearch: Bool { from != nil && to != nil }
 
-    /// The bottom bar floats over the last stretch of the card.
-    private static let bottomBar: CGFloat = 138
+    /// The tab bar lies over the last stretch of the card.
+    private static let bottomBar: CGFloat = 112
     /// Pulled down, the card still shows From / To, and the switch if there is one.
     private var peek: CGFloat { (hasFerries ? 178 : 124) + (showsNames ? 20 : 0) }
     /// Islands are named under their code; single stops are just the code.
@@ -555,64 +555,32 @@ private struct StopPickSheet: View {
     let places: [TravelPlace]
     let selected: String?
     let onPick: (TravelPlace) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var store = RtlStore.shared
-    @State private var query = ""
-
-    private var filtered: [TravelPlace] {
-        let q = query.trimmed.lowercased()
-        guard !q.isEmpty else { return places }
-        return places.filter { $0.name.lowercased().contains(q) || $0.code.lowercased().contains(q) }
-    }
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch store.phase(mode) {
-        case .idle, .loading:
-            ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed(let message):
-            Failure(message: message) { Task { await store.load(mode) } }
-        case .loaded:
-            List(filtered) { choice in
-                Button { onPick(choice) } label: {
-                    HStack(spacing: 14) {
-                        Text(choice.code).font(.app(15, .bold)).foregroundStyle(Theme.ink)
-                            .frame(width: 44, alignment: .leading)
-                        Text(choice.name).foregroundStyle(Theme.ink)
-                        Spacer()
-                        if choice.id == selected {
-                            Image(systemName: "checkmark").font(.app(15, .semibold)).foregroundStyle(Theme.accent)
-                        }
-                    }
+        HomeSheet(title: title, isFull: true) {
+            switch store.phase(mode) {
+            case .idle, .loading:
+                ProgressView().tint(HomeStyle.sky)
+            case .failed(let message):
+                Failure(message: message) { Task { await store.load(mode) } }
+            case .loaded:
+                PlaceList(options: places.map { .init(id: $0.id, code: $0.code, name: $0.name) }, selected: selected) { id in
+                    if let place = places.first(where: { $0.id == id }) { onPick(place) }
                 }
-                .accessibilityAddTraits(choice.id == selected ? .isSelected : [])
             }
-            .searchable(text: $query, prompt: "Search")
         }
     }
 }
 
-/// A small stepper sheet for the number of passengers.
 private struct PassengerCountSheet: View {
     @Binding var count: Int
     let done: () -> Void
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Stepper("\(count) passenger\(count == 1 ? "" : "s")", value: $count, in: 1...10)
-            }
-            .niyamiScreen()
-            .navigationTitle("Passengers").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { done() } } }
+        HomeSheet(title: "Passengers") {
+            CountRow(title: "Passengers", count: $count, range: 1...10)
+            Button("Done", action: done).buttonStyle(HomeButtonStyle())
         }
-        .presentationDetents([.height(180)])
     }
 }

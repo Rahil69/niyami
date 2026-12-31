@@ -16,6 +16,7 @@ enum HomeStyle {
     static let line = Color(hex: 0xE3E6EA)
     static let sky  = Color(hex: 0x1DA5F2)
     static let wash = Color(hex: 0xEDF7FE)
+    static let bad  = Color(hex: 0xC0392B)
     static let gap: CGFloat = 12
     /// Going from one service to another.
     static let morph = Animation.smooth(duration: 0.38)

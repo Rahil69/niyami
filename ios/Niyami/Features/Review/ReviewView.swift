@@ -46,16 +46,12 @@ struct ReviewView: View {
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if vm.booking { BusyOverlay(text: "Opening payment…") } }
-        .confirmationDialog("Continue to the secure payment page?",
-                            isPresented: $confirming, titleVisibility: .visible) {
-            Button("Continue to payment", role: .destructive) { vm.startPayment() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Seats are held and you'll pay by card on the airline's secure page.")
-        }
-        .alert("Error", isPresented: .constant(vm.bookingError != nil)) {
-            Button("OK") { vm.clearBookingError() }
-        } message: { Text(vm.bookingError ?? "") }
+        .homeDialog(confirming ? HomeDialog(
+            title: "Continue to payment?",
+            message: "Your seats are held, and you pay by card on the next page.",
+            actions: [.init(title: "Continue to payment") { confirming = false; vm.startPayment() }],
+            onCancel: { confirming = false }
+        ) : nil)
     }
 
     private var itinerary: some View {

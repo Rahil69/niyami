@@ -23,35 +23,30 @@ struct AddTicketView: View {
     private var canAdd: Bool { !booking.trimmed.isEmpty && (service != nil || !lastName.trimmed.isEmpty) }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Ticket", selection: $service) {
-                        Text("Flight").tag(RtlService?.none)
-                        ForEach(RtlService.allCases) { Text($0.title).tag(Optional($0)) }
-                    }
-                    TextField(service == nil ? "Booking reference" : "Booking number", text: $booking)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    if service == nil {
-                        TextField("Last name", text: $lastName)
-                            .textContentType(.familyName).autocorrectionDisabled()
-                    }
-                } footer: {
-                    if let problem { Text(problem).foregroundStyle(Color(hex: 0xC0392B)) } else { Text(hint) }
+        HomeSheet(title: "Add a ticket", onClose: { vm.cancelLookup(); dismiss() }) {
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    tile(nil, "Flight", "airplane")
+                    ForEach(RtlService.allCases) { tile($0, $0.title, Self.icon($0)) }
                 }
-                .disabled(isLooking)
+                .padding(.bottom, 4)
+                TextField(service.map { "\($0.title) booking number" } ?? "Flight booking reference", text: $booking)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .modifier(HomeBox())
+                if service == nil {
+                    TextField("Last name", text: $lastName)
+                        .textContentType(.familyName).autocorrectionDisabled()
+                        .modifier(HomeBox())
+                }
+                Text(problem ?? hint).font(.app(13)).foregroundStyle(problem == nil ? HomeStyle.dim : HomeStyle.bad)
+                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
-            .navigationTitle("Add a ticket").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { vm.cancelLookup(); dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isLooking { ProgressView() } else { Button("Add", action: add).disabled(!canAdd) }
-                }
+            .disabled(isLooking)
+            Button(action: add) {
+                if isLooking { ProgressView().tint(HomeStyle.dim) } else { Text("Add ticket") }
             }
+            .buttonStyle(HomeButtonStyle(enabled: canAdd && !isLooking)).disabled(!canAdd || isLooking)
         }
-        .presentationDetents([.medium])
         .interactiveDismissDisabled(isLooking)
         .onChange(of: service) { problem = nil }
         .onChange(of: vm.lookup) { _, now in
@@ -61,6 +56,29 @@ struct AddTicketView: View {
             case .idle, .looking: break
             }
         }
+    }
+
+    /// The two ferries need telling apart.
+    private static func icon(_ service: RtlService) -> String {
+        switch service {
+        case .bus:          return "bus"
+        case .harbourFerry: return "ferry"
+        case .atollFerry:   return "sailboat"
+        }
+    }
+
+    private func tile(_ value: RtlService?, _ title: String, _ icon: String) -> some View {
+        let isOn = service == value
+        return Button { service = value } label: {
+            Image(systemName: icon).font(.app(20))
+                .foregroundStyle(isOn ? .white : HomeStyle.ink)
+                .frame(maxWidth: .infinity).frame(height: 50)
+                .background(Capsule().fill(isOn ? HomeStyle.sky : HomeStyle.wash))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore).accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     }
 
     private var hint: String {

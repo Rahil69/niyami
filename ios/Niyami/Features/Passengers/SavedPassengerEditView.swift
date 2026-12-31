@@ -21,33 +21,28 @@ struct SavedPassengerEditView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let isBlank = draft.firstName.isEmpty && draft.lastName.isEmpty
+        HomeSheet(title: "Saved passenger", isFull: true) {
             Form {
                 Section("Passenger") {
-                    Picker("Title", selection: $draft.title) {
-                        ForEach(TravellerInput.titles, id: \.self) { Text($0).tag($0) }
-                    }
+                    ChoiceRow(title: "Title", selection: $draft.title, choices: TravellerInput.titleChoices)
                     TextField("First name", text: $draft.firstName).textContentType(.givenName)
                     TextField("Last name", text: $draft.lastName).textContentType(.familyName)
                     isoField("Nationality", text: $draft.nationality)
-                    DatePicker("Date of birth", selection: $draft.dateOfBirth,
-                               in: ...Date(), displayedComponents: .date)
-                    Picker("Gender", selection: $draft.gender) {
-                        Text("Male").tag("M"); Text("Female").tag("F")
-                    }
+                    DateRow(title: "Date of birth", date: $draft.dateOfBirth, range: .distantPast...Date())
+                    ChoiceRow(title: "Gender", selection: $draft.gender, choices: TravellerInput.genderChoices)
                 }
+                .listRowBackground(HomeStyle.wash)
 
                 Section("Document") {
-                    Picker("Document", selection: $draft.docType) {
-                        Text("Passport").tag("P"); Text("ID card").tag("I")
-                    }
+                    ChoiceRow(title: "Document", selection: $draft.docType, choices: TravellerInput.documentChoices)
                     TextField("Document number", text: $draft.docNumber)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
                     isoField("Issuing country", text: $draft.issuingCountry)
-                    DatePicker("Expiry", selection: $draft.expiry,
-                               in: Date()..., displayedComponents: .date)
+                    DateRow(title: "Expiry", date: $draft.expiry, range: Date()...Date.distantFuture)
                 }
+                .listRowBackground(HomeStyle.wash)
 
                 Section("Contact (optional)") {
                     TextField("Email", text: $draft.email)
@@ -62,17 +57,14 @@ struct SavedPassengerEditView: View {
                         TextField("Mobile", text: $draft.mobile).keyboardType(.phonePad)
                     }
                 }
+                .listRowBackground(HomeStyle.wash)
             }
-            .navigationTitle("Saved passenger")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { store.save(draft); dismiss() }
-                        .disabled(draft.firstName.isEmpty && draft.lastName.isEmpty)
-                }
+            .scrollContentBackground(.hidden)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .safeAreaInset(edge: .bottom) {
+                Button("Save") { store.save(draft); dismiss() }
+                    .buttonStyle(HomeButtonStyle(enabled: !isBlank)).disabled(isBlank)
+                    .padding(.horizontal, Theme.Metric.gutter).padding(.vertical, 8).background(HomeStyle.page)
             }
         }
     }

@@ -32,6 +32,8 @@ xcrun simctl launch booted me.yazak.niyami
   `BookingViewModel`.
 - The project uses a file-system-synchronized group: new files dropped under
   `Niyami/` are picked up automatically, no project edits.
+- What users see in the Inbox is `Features/Inbox/ChangeLog.swift`: add an entry on top
+  when something they'd notice ships.
 
 ## The engine
 

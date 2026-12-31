@@ -18,6 +18,7 @@ struct ActivityView: View {
     @State private var store = TicketStore.shared
     @State private var opened: Ticket?
     @State private var adding = false
+    @State private var filtering = false
     /// What Past is narrowed down to; nil shows all of it.
     @State private var outcome: Outcome?
     @State private var kind: TicketKind?
@@ -67,7 +68,7 @@ struct ActivityView: View {
                             pastRows(past)
                         }
                     }
-                    .padding(.horizontal, Theme.Metric.gutter).padding(.top, 16).padding(.bottom, 104)
+                    .padding(.horizontal, Theme.Metric.gutter).padding(.top, 16).padding(.bottom, 24)
                 }
             }
         }
@@ -75,9 +76,14 @@ struct ActivityView: View {
         .overlay(alignment: .top) { Color.clear.frame(height: 0).background(HomeStyle.page, ignoresSafeAreaEdges: .top) }
         .task { await log.recheck() }
         .sheet(item: $opened) { TicketSheet(ticket: $0) }
-        .alert("Add a ticket", isPresented: Binding(get: { !adding && failure != nil }, set: { if !$0 { vm.lookup = .idle } })) {
-            Button("OK") { vm.lookup = .idle }
-        } message: { Text(failure ?? "") }
+        .homeDialog(adding ? nil : failure.map { .notice("Add a ticket", $0) { vm.lookup = .idle } })
+        .sheet(isPresented: $filtering) {
+            HomeSheet(title: "Show") {
+                ChoiceList(choices: [Choice(value: TicketKind?.none, title: "Everything", icon: "square.grid.2x2")]
+                           + TicketKind.allCases.map { Choice(value: Optional($0), title: $0.plural, icon: $0.icon) },
+                           selected: .some(kind)) { kind = $0; filtering = false }
+            }
+        }
         .sheet(isPresented: $adding) { AddTicketView(vm: vm) }
     }
 
@@ -139,16 +145,12 @@ struct ActivityView: View {
             HStack {
                 heading("Past")
                 Spacer()
-                Menu {
-                    Picker("Show", selection: $kind) {
-                        Text("Everything").tag(TicketKind?.none)
-                        ForEach(TicketKind.allCases) { Text($0.plural).tag(Optional($0)) }
-                    }
-                } label: {
+                Button { filtering = true } label: {
                     Image(systemName: "slider.horizontal.3").font(.app(17))
                         .foregroundStyle(kind == nil ? HomeStyle.ink : HomeStyle.sky)
                         .frame(width: 44, height: 44, alignment: .trailing).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Filter by service")
                 .accessibilityValue(kind?.plural ?? "Everything")
             }
@@ -226,10 +228,10 @@ struct ActivityView: View {
     }
 
     private func picture(_ kind: TicketKind) -> some View {
-        Image(systemName: kind.icon).font(.app(34)).foregroundStyle(kind.color)
+        Image(systemName: kind.icon).font(.app(34)).foregroundStyle(.white)
             .accessibilityLabel(kind.title)
             .frame(width: 92, height: 92)
-            .background(kind.color.opacity(0.08))
+            .background(HomeStyle.sky)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 

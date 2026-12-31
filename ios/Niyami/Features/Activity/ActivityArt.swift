@@ -40,7 +40,7 @@ struct ActivityArt: View {
     }
 
     private func tile(_ kind: TicketKind, size: CGFloat) -> some View {
-        Image(systemName: kind.icon).font(.system(size: size * 0.44)).foregroundStyle(kind.color)
+        Image(systemName: kind.icon).font(.system(size: size * 0.44)).foregroundStyle(HomeStyle.sky)
             .frame(width: size, height: size)
             .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(.white)
                 .shadow(color: .black.opacity(0.12), radius: 9, y: 5))

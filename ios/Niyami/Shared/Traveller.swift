@@ -100,3 +100,11 @@ struct BookingSummary {
     var recLoc: String
     var priceText: String
 }
+
+// MARK: - Choices
+
+extension TravellerInput {
+    static let titleChoices = titles.map { Choice(value: $0, title: $0) }
+    static let genderChoices = [Choice(value: "M", title: "Male"), Choice(value: "F", title: "Female")]
+    static let documentChoices = [Choice(value: "P", title: "Passport"), Choice(value: "I", title: "ID card")]
+}

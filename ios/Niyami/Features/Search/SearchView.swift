@@ -57,15 +57,12 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, Theme.Metric.gutter)
                 .padding(.top, 10)
-                .padding(.bottom, 104)
+                .padding(.bottom, 24)
                 .offset(y: shift)
                 .onChange(of: formShift, initial: true) { withAnimation(HomeStyle.morph) { shift = formShift } }
             }
         }
         .sheet(item: $sheet) { sheetContent($0) }
-        .alert("Search", isPresented: .constant(vm.bookingError != nil)) {
-            Button("OK") { vm.clearBookingError() }
-        } message: { Text(vm.bookingError ?? "") }
     }
 
     private var routeCard: some View {
@@ -121,8 +118,8 @@ struct SearchView: View {
     @ViewBuilder
     private func sheetContent(_ which: ActiveSheet) -> some View {
         switch which {
-        case .origin: AirportSheet(title: "From", options: vm.origins) { vm.originCode = $0; sheet = nil }
-        case .destination: AirportSheet(title: "To", options: vm.destinations) { vm.destinationCode = $0; sheet = nil }
+        case .origin: airports("From", vm.origins, vm.originCode) { vm.originCode = $0 }
+        case .destination: airports("To", vm.destinations, vm.destinationCode) { vm.destinationCode = $0 }
         case .passengers: PassengersSheet(passengers: $vm.passengers, nationality: $vm.nationality) { sheet = nil }
         case .date:
             DateSheet(date: $vm.departDate, title: "Departure") {
@@ -135,6 +132,18 @@ struct SearchView: View {
         case .returnDate:
             DateSheet(date: $vm.returnDate, title: "Return") {
                 vm.returnPicked = true; vm.returnManual = true; sheet = nil
+            }
+        }
+    }
+
+    private func airports(_ title: String, _ options: [Airport], _ selected: String, onPick: @escaping (String) -> Void) -> some View {
+        HomeSheet(title: title, isFull: true) {
+            PlaceList(options: options.map { airport in
+                // The site's names end in the code, which has its own box here.
+                .init(id: airport.code, code: airport.code, name: airport.name.replacingOccurrences(of: "(\(airport.code))", with: "").trimmed)
+            }, selected: selected) {
+                onPick($0)
+                sheet = nil
             }
         }
     }
@@ -214,8 +223,8 @@ private struct FlightTicketCard: View {
                 .padding(.horizontal, 18).padding(.vertical, 14)
             }
             .foregroundStyle(.white)
-            .frame(width: 300, alignment: .leading)
-            .background(LinearGradient(colors: [Theme.accentSoft1, Theme.accentSoft2],
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LinearGradient(colors: [Color(hex: 0x46BAF9), Color(hex: 0x1287D3)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
@@ -228,9 +237,9 @@ private struct FlightTicketCard: View {
                 .foregroundStyle(.white.opacity(0.5)).frame(height: 1)
                 .padding(.horizontal, 16)
             HStack {
-                Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: -9)
+                Circle().fill(HomeStyle.page).frame(width: 18, height: 18).offset(x: -9)
                 Spacer()
-                Circle().fill(Theme.canvas).frame(width: 18, height: 18).offset(x: 9)
+                Circle().fill(HomeStyle.page).frame(width: 18, height: 18).offset(x: 9)
             }
         }
         .frame(height: 18)
@@ -272,69 +281,23 @@ struct TicketSheet: View {
     }
 
     private var flight: some View {
-        ZStack {
-            SeaBackground()
-            VStack(spacing: 20) {
-                FlightTicketCard(ticket: ticket) {}
-                    .frame(maxWidth: .infinity)
-                    .disabled(true)
-                VStack(spacing: 12) {
-                    detailRow("Passenger fare", ticket.priceText)
-                    Divider()
-                    detailRow("Booking reference", ticket.reference)
-                    Divider()
-                    detailRow("Date", ticket.dateText)
-                }
-                .padding(18)
-                .cardStyle()
-                Spacer()
-                Button("Done") { dismiss() }.buttonStyle(BeaconButtonStyle())
+        HomeSheet(title: "Your flight") {
+            FlightTicketCard(ticket: ticket) {}.allowsHitTesting(false)
+            VStack(spacing: 14) {
+                // One that was added by its reference has no fare.
+                if !ticket.priceText.isEmpty { detailRow("Fare", ticket.priceText) }
+                detailRow("Booking reference", ticket.reference)
+                detailRow("Date", ticket.dateText)
             }
-            .padding(Theme.Metric.gutter)
-            .padding(.top, 24)
+            Button("Done") { dismiss() }.buttonStyle(HomeButtonStyle())
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).font(.niyamiBody).foregroundStyle(Theme.inkDim)
+            Text(label).font(.app(14)).foregroundStyle(HomeStyle.dim)
             Spacer()
-            Text(value).font(.app(16, .semibold)).foregroundStyle(Theme.ink)
-        }
-    }
-}
-
-// MARK: - Airport picker sheet
-
-private struct AirportSheet: View {
-    let title: String
-    let options: [Airport]
-    let onPick: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-
-    private var filtered: [Airport] {
-        guard !query.isEmpty else { return options }
-        let q = query.lowercased()
-        return options.filter { $0.name.lowercased().contains(q) || $0.code.lowercased().contains(q) }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List(filtered) { airport in
-                Button { onPick(airport.code) } label: {
-                    HStack(spacing: 14) {
-                        Text(airport.code).font(.app(15, .bold)).foregroundStyle(Theme.ink)
-                            .frame(width: 44, alignment: .leading)
-                        Text(airport.name).foregroundStyle(Theme.ink)
-                        Spacer()
-                    }
-                }
-            }
-            .searchable(text: $query, prompt: "Search airports")
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            Text(value).font(.app(15, .semibold)).foregroundStyle(HomeStyle.ink)
         }
     }
 }
@@ -345,48 +308,23 @@ private struct PassengersSheet: View {
     @Binding var passengers: PassengerCounts
     @Binding var nationality: String
     let done: () -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Travellers") {
-                    stepper("Adults", value: $passengers.adults, range: 1...9)
-                    stepper("Children", value: $passengers.children, range: 0...8)
-                    stepper("Infants", value: $passengers.infants, range: 0...passengers.adults)
-                }
-                Section("Nationality") {
-                    TextField("ISO code (e.g. MV)", text: $nationality)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                }
+        HomeSheet(title: "Travellers") {
+            VStack(spacing: 6) {
+                CountRow(title: "Adults", count: $passengers.adults, range: 1...9)
+                CountRow(title: "Children", count: $passengers.children, range: 0...8)
+                CountRow(title: "Infants", count: $passengers.infants, range: 0...passengers.adults)
             }
-            .navigationTitle("Travellers").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Nationality").font(.app(13)).foregroundStyle(HomeStyle.dim)
+                TextField("Country code, like MV", text: $nationality)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .modifier(HomeBox())
+            }
+            Button("Done", action: done).buttonStyle(HomeButtonStyle())
         }
-        .presentationDetents([.medium])
-    }
-
-    private func stepper(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        Stepper(value: value, in: range) {
-            HStack { Text(title); Spacer(); Text("\(value.wrappedValue)").foregroundStyle(.secondary) }
-        }
-    }
-}
-
-// MARK: - Date sheet
-
-struct DateSheet: View {
-    @Binding var date: Date
-    var title: String = "Date"
-    let done: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            DatePicker(title, selection: $date, in: Date()..., displayedComponents: .date)
-                .datePickerStyle(.graphical).padding()
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { done() } } }
-        }
-        .presentationDetents([.medium])
+        // An infant sits with an adult.
+        .onChange(of: passengers.adults) { _, adults in passengers.infants = min(passengers.infants, adults) }
     }
 }

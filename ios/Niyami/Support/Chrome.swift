@@ -15,11 +15,11 @@ struct BusyOverlay: View {
         ZStack {
             Color.black.opacity(0.15).ignoresSafeArea()
             VStack(spacing: 10) {
-                ProgressView()
-                Text(text).font(.subheadline)
+                ProgressView().tint(HomeStyle.sky)
+                Text(text).font(.app(14, .medium)).foregroundStyle(HomeStyle.ink)
             }
             .padding(24)
-            .background(.regularMaterial, in: .rect(cornerRadius: 16))
+            .background(HomeStyle.page, in: .rect(cornerRadius: 20, style: .continuous))
         }
     }
 }
@@ -31,15 +31,15 @@ struct WebViewOverlayBanner: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.app(17, .bold)).foregroundStyle(HomeStyle.ink)
             Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(.app(14))
+                .foregroundStyle(HomeStyle.dim)
                 .multilineTextAlignment(.center)
         }
         .padding()
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial)
+        .background(HomeStyle.page)
         .frame(maxHeight: .infinity, alignment: .top)
         .allowsHitTesting(false)
     }

@@ -69,22 +69,22 @@ The bus is a SceneKit model built in code (`BusModel`), drawn
 once per direction and colour and then reused as a picture. Harbour ferries
 report no positions.
 
-### Why the flight page stays mounted
+### Why the airline's page is behind everything
 
-`RootView` keeps `MaldivianFlightsView` mounted underneath at all times and
-*covers* it with the selected service's page. That way Maldivian's engine
-browser-check (Cloudflare Turnstile + Imperva) isn't re-run every time you tab
-away and back. The top bar is shown on every page, including while flights is
-still connecting, so you can reach Bus/Ferry without waiting.
+`RootView` keeps Maldivian's page (a `WKWebView`) underneath the tab bar and all
+its tabs. That way the browser check (Cloudflare Turnstile + Imperva) isn't re-run
+every time you tab away and back, and a booking can be looked up from Activity: the
+system's `TabView` takes the tabs you aren't on off the screen, and a web view that
+was in one of them would stop with it. When the page needs a tap, the tabs are
+hidden and `DriverPage` is laid over it.
 
 ## iOS layout
 
 ```
 ios/Niyami/Features/
   Root/
-    RootView.swift        App root, the ServiceTab enum, the shared ServiceTabBar
-  Flights/
-    MaldivianFlightsView  Maldivian engine (hidden WKWebView) + the search flow
+    RootView.swift        App root, the tabs, the ServiceTab enum, the shared ServiceTabBar
+    DriverPage.swift      What's shown over the airline's page when it needs a tap
   Search/ Results/ …      The Maldivian booking flow (unchanged)
   Transit/                RTL buses & ferries
     RtlModels.swift       Swift port of android rtl/domain models

@@ -41,9 +41,6 @@ struct ResultsView: View {
         .navigationTitle("Select Flight")
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if vm.booking { BusyOverlay(text: "Checking fare…") } }
-        .alert("Error", isPresented: .constant(vm.bookingError != nil)) {
-            Button("OK") { vm.clearBookingError() }
-        } message: { Text(vm.bookingError ?? "") }
     }
 
     private var filters: some View {

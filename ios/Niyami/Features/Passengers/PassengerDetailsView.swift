@@ -10,15 +10,19 @@ import SwiftUI
 struct PassengerDetailsView: View {
     @Bindable var vm: BookingViewModel
     @Bindable private var store = PassengerStore.shared
-    @State private var showManage = false
+    @State private var sheet: SavedSheet?
+
+    private enum SavedSheet: Hashable, Identifiable {
+        /// What to do with the saved passengers, for the traveller with this id.
+        case options(String), manage
+        var id: Self { self }
+    }
 
     var body: some View {
         Form {
             ForEach($vm.travellers) { $traveller in
                 Section {
-                    Picker("Title", selection: $traveller.title) {
-                        ForEach(TravellerInput.titles, id: \.self) { Text($0).tag($0) }
-                    }
+                    ChoiceRow(title: "Title", selection: $traveller.title, choices: TravellerInput.titleChoices)
                     TextField("First name", text: $traveller.firstName)
                         .textContentType(.givenName)
                     hint("Use Latin letters.", show: !traveller.firstName.isEmpty && !traveller.firstNameValid)
@@ -28,29 +32,28 @@ struct PassengerDetailsView: View {
                     isoField("Nationality", text: $traveller.nationality)
                     hint("2-letter country code, e.g. MV.", show: !traveller.nationality.isEmpty && !traveller.nationalityValid)
                     if traveller.needsBirthDate {
-                        DatePicker("Date of birth", selection: $traveller.dateOfBirth,
-                                   in: ...Date(), displayedComponents: .date)
+                        DateRow(title: "Date of birth", date: $traveller.dateOfBirth, range: .distantPast...Date())
                     }
 
-                    Picker("Gender", selection: $traveller.gender) {
-                        Text("Male").tag("M"); Text("Female").tag("F")
-                    }
-                    Picker("Document", selection: $traveller.docType) {
-                        Text("Passport").tag("P"); Text("ID card").tag("I")
-                    }
+                    ChoiceRow(title: "Gender", selection: $traveller.gender, choices: TravellerInput.genderChoices)
+                    ChoiceRow(title: "Document", selection: $traveller.docType, choices: TravellerInput.documentChoices)
                     TextField("Document number", text: $traveller.docNumber)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
                     hint("At least 4 letters or digits.", show: !traveller.docNumber.isEmpty && !traveller.docNumberValid)
                     isoField("Issuing country", text: $traveller.issuingCountry)
                     hint("2-letter country code, e.g. MV.", show: !traveller.issuingCountry.isEmpty && !traveller.issuingCountryValid)
-                    DatePicker("Expiry", selection: $traveller.expiry,
-                               in: Date()..., displayedComponents: .date)
+                    DateRow(title: "Expiry", date: $traveller.expiry, range: Date()...Date.distantFuture)
                 } header: {
                     HStack {
                         Text(traveller.label).font(.niyamiCaption).foregroundStyle(Theme.inkDim)
                         Spacer()
-                        savedMenu(for: traveller)
+                        Button { sheet = .options(traveller.engineId) } label: {
+                            Image(systemName: "person.crop.circle.badge.plus").imageScale(.large)
+                                .foregroundStyle(HomeStyle.sky)
+                                .frame(width: 44, height: 32, alignment: .trailing).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Saved passengers")
                     }
                 }
                 .listRowBackground(Theme.surface)
@@ -90,45 +93,43 @@ struct PassengerDetailsView: View {
         }
         .navigationTitle("Passengers")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showManage) { ManagePassengersView(store: store) }
+        .sheet(item: $sheet) { which in
+            switch which {
+            case .options(let id):
+                if let traveller = vm.travellers.first(where: { $0.engineId == id }) { savedOptions(for: traveller) }
+            case .manage: ManagePassengersView(store: store)
+            }
+        }
         .overlay { if vm.booking { BusyOverlay(text: "Saving details…") } }
-        .alert("Error", isPresented: .constant(vm.bookingError != nil)) {
-            Button("OK") { vm.clearBookingError() }
-        } message: { Text(vm.bookingError ?? "") }
     }
 
     private var detailsComplete: Bool {
         vm.travellers.allSatisfy(\.isValid) && vm.contact.isValid
     }
 
-    /// Per-traveller menu: pick a saved passenger to autofill, save the current
-    /// details, or open the manage sheet.
-    @ViewBuilder
-    private func savedMenu(for traveller: TravellerInput) -> some View {
-        Menu {
+    /// Pick a saved passenger to fill this traveller in, save what's typed, or go
+    /// and manage the saved ones.
+    private func savedOptions(for traveller: TravellerInput) -> some View {
+        let isBlank = traveller.firstName.isEmpty && traveller.lastName.isEmpty
+        return HomeSheet(title: "Saved passengers") {
             if !store.passengers.isEmpty {
-                Section("Use saved") {
-                    ForEach(store.passengers) { p in
-                        Button(p.displayName) {
-                            vm.applySaved(p, toTravellerID: traveller.engineId)
-                        }
-                    }
+                ChoiceList(choices: store.passengers.map { Choice(value: $0.id, title: $0.displayName, icon: "person") }) { id in
+                    if let p = store.passengers.first(where: { $0.id == id }) { vm.applySaved(p, toTravellerID: traveller.engineId) }
+                    sheet = nil
                 }
             }
-            Button {
-                store.save(SavedPassenger(from: traveller, contact: vm.contact))
-            } label: {
-                Label("Save these details", systemImage: "square.and.arrow.down")
+            VStack(spacing: 6) {
+                Button("Save these details") {
+                    store.save(SavedPassenger(from: traveller, contact: vm.contact))
+                    sheet = nil
+                }
+                .buttonStyle(HomeButtonStyle(enabled: !isBlank)).disabled(isBlank)
+                Button { sheet = .manage } label: {
+                    Text("Manage saved passengers").font(.app(15, .medium)).foregroundStyle(HomeStyle.sky)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .disabled(traveller.firstName.isEmpty && traveller.lastName.isEmpty)
-            Button {
-                showManage = true
-            } label: {
-                Label("Manage saved…", systemImage: "person.2")
-            }
-        } label: {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .imageScale(.large)
         }
     }
 

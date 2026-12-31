@@ -94,7 +94,7 @@ struct SeaBackground: View {
 
 extension View {
     func niyamiScreen() -> some View {
-        scrollContentBackground(.hidden).background(SeaBackground())
+        font(.app(16)).scrollContentBackground(.hidden).background(SeaBackground())
     }
 
     /// A white rounded card with a hairline border.

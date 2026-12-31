@@ -5,9 +5,9 @@
 //  Created by Yazak on 31-12-26.
 //
 
-import SwiftUI
+import Foundation
 
-/// What a ticket is for, with its colour: red for flights, blue for RTL.
+/// What a ticket is for.
 enum TicketKind: String, CaseIterable, Identifiable {
     case flight, bus, ferry
     var id: String { rawValue }
@@ -33,13 +33,6 @@ enum TicketKind: String, CaseIterable, Identifiable {
         case .flight: return "airplane"
         case .bus:    return "bus"
         case .ferry:  return "ferry"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .flight:      return Color(hex: 0xD4483B)
-        case .bus, .ferry: return Color(hex: 0x1583CB)
         }
     }
 }

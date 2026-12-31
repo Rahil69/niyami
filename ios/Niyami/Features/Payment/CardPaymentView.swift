@@ -25,15 +25,12 @@ struct CardPaymentView: View {
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(vm.booking)
         .overlay { if vm.booking { BusyOverlay(text: "Contacting your bank…") } }
-        .alert("Payment", isPresented: .constant(vm.bookingError != nil)) {
-            Button("OK") { vm.clearBookingError() }
-        } message: { Text(vm.bookingError ?? "") }
-        .confirmationDialog(
-            "Where should the bank send your code?",
-            isPresented: channelDialog,
-            titleVisibility: .visible
-        ) { channelButtons }
-        .sheet(isPresented: $vm.showOTP) { OTPSheet(vm: vm) }
+        .homeDialog(vm.pendingChannels.map { channels in
+            .bankCode(channels, onPick: vm.submitChannel)
+        })
+        .sheet(isPresented: $vm.showOTP) {
+            CodeSheet(code: $vm.otpCode, isRetry: vm.otpRetry, onSubmit: vm.submitOTP)
+        }
         .fullScreenCover(item: $vm.check) { BankCheckView(page: $0, onEnd: vm.endCheck) }
         .sheet(isPresented: $showsBankPage, onDismiss: { Task { await vm.leftBankPage() } }) {
             if let url = vm.bankPageURL { BankPageView(url: url).ignoresSafeArea() }
@@ -100,18 +97,6 @@ struct CardPaymentView: View {
         }
     }
 
-    private var channelDialog: Binding<Bool> {
-        Binding(get: { vm.pendingChannels != nil }, set: { if !$0 { vm.submitChannel(nil) } })
-    }
-
-    @ViewBuilder
-    private var channelButtons: some View {
-        ForEach(vm.pendingChannels ?? []) { channel in
-            Button(channel.label) { vm.submitChannel(channel.value) }
-        }
-        Button("Cancel", role: .cancel) { vm.submitChannel(nil) }
-    }
-
     private func row(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label).foregroundStyle(Theme.inkDim)
@@ -121,44 +106,11 @@ struct CardPaymentView: View {
     }
 }
 
-/// Prompts for the one-time code the bank sent by SMS / email / authenticator.
-private struct OTPSheet: View {
-    @Bindable var vm: BookingViewModel
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Code", text: $vm.otpCode)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .font(.title2.monospacedDigit())
-                } header: {
-                    Text("Enter the code").font(.niyamiCaption).foregroundStyle(Theme.inkDim)
-                } footer: {
-                    Text(footerText).foregroundStyle(vm.otpRetry ? Theme.beacon : Theme.inkDim)
-                }
-                .listRowBackground(Theme.surface)
-            }
-            .niyamiScreen()
-            .navigationTitle("Confirm payment")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { vm.submitOTP(nil) }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Submit") { vm.submitOTP(vm.otpCode) }
-                        .disabled(vm.otpCode.filter(\.isNumber).count < 4)
-                }
-            }
-        }
-        .interactiveDismissDisabled()
-    }
-
-    private var footerText: String {
-        vm.otpRetry
-            ? "That code wasn't accepted. Check it (or wait for a new one) and try again."
-            : "Your bank just sent a one-time code to confirm this payment. Enter it to continue."
+extension HomeDialog {
+    /// Asks where the bank should send its code.
+    static func bankCode(_ channels: [BmlCardPayClient.Channel], onPick: @escaping (String?) -> Void) -> HomeDialog {
+        HomeDialog(title: "Where should the bank send your code?",
+                   actions: channels.map { channel in .init(title: channel.label) { onPick(channel.value) } },
+                   isChoice: true, onCancel: { onPick(nil) })
     }
 }
