@@ -16,30 +16,31 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.launch
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
-import me.yazak.niyami.rtl.Mode
-import me.yazak.niyami.rtl.RtlApp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import me.yazak.niyami.rtl.RtlModel
+import me.yazak.niyami.rtl.ServiceBar
+import me.yazak.niyami.rtl.ServiceTab
+import me.yazak.niyami.support.BOTTOM_BAR
 import me.yazak.niyami.support.MORPH_MILLIS
 import me.yazak.niyami.support.MorphPage
-import me.yazak.niyami.support.MorphRoot
-import me.yazak.niyami.support.NiyamiTheme
 import me.yazak.niyami.support.NiyamiTypography
-import me.yazak.niyami.support.Theme
-import me.yazak.niyami.support.morph
 
 val Ink = Color(0xff16161f)
 val Faint = Color(0xffb4b9c4)
@@ -55,6 +56,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(androidx.activity.SystemBarStyle.light(0, 0))
+        // The app draws its own over all of it.
+        window.setBackgroundDrawable(null)
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -68,43 +71,11 @@ class MainActivity : ComponentActivity() {
                 b.engine.web.isFocusable = b.browser
                 b.engine.web.isFocusableInTouchMode = b.browser
             }
-            DisposableEffect(b) { onDispose { b.engine.web.destroy() } }
+            DisposableEffect(b) { onDispose { b.engine.close() } }
             MaterialTheme(
                 colorScheme = lightColorScheme(primary = Accent, onSurface = Ink, surface = Paper),
                 typography = NiyamiTypography,
-            ) {
-                var rtl by rememberSaveable { mutableStateOf(false) }
-                MorphRoot {
-                    // Buses and ferries cover flights, which stay composed because they hold the browser.
-                    Box(if (rtl) Modifier.clearAndSetSemantics {} else Modifier) {
-                        CompositionLocalProvider(LocalContentColor provides Ink) {
-                            App(b, shown = !rtl, openPage = {
-                                ViewModelProvider(this@MainActivity)[RtlModel::class.java].openPage(it)
-                                rtl = true
-                            })
-                        }
-                    }
-                    // They draw their own way in and out.
-                    AnimatedVisibility(rtl, enter = EnterTransition.None, exit = ExitTransition.None) {
-                        MorphPage {
-                            NiyamiTheme {
-                                // Keeps taps from reaching the flights behind.
-                                Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
-                                    CompositionLocalProvider(LocalContentColor provides Theme.ink) {
-                                        RtlApp(
-                                            onClose = { rtl = false },
-                                            onFlights = {
-                                                b.open()
-                                                rtl = false
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            ) { Home(b) { ViewModelProvider(this)[RtlModel::class.java] } }
         }
     }
 }
@@ -173,11 +144,58 @@ fun DateButton(
     }
 }
 
+/** How long the airline's page is kept while another service is open. */
+internal var keepsPageFor = 45_000L
+
+/**
+ * The airline's page takes more memory than all the rest, so it is only kept while it can be needed.
+ * It is never touched while a search, booking or payment is going on.
+ */
 @Composable
-internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {}) {
+private fun SaveBrowser(b: Booking, shown: Boolean) {
+    // A visit that has begun still helps the search that was just started.
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val choosing = b.screen == Screen.Results && b.busy.isEmpty()
+    LaunchedEffect(b, b.idle, choosing, b.engine.web, shown, lifecycle) {
+        if (choosing && shown)
+            lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().collectLatest { onScreen ->
+                // After the results have been drawn.
+                delay(700)
+                if (onScreen) b.engine.readyNext()
+            }
+        if (!b.idle) return@LaunchedEffect
+        if (!shown) {
+            // Whoever looks at the buses for a moment finds the flights ready.
+            b.engine.rest()
+            delay(keepsPageFor)
+            return@LaunchedEffect b.engine.release()
+        }
+        lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().collectLatest { onScreen ->
+            if (onScreen) {
+                scope.launch { b.engine.greet() }
+                // Nobody chooses a flight for longer than this without a pause.
+                repeat(4) { round ->
+                    b.engine.warm()
+                    if (round == 0) b.refreshAirports()
+                    val left = b.engine.checkAhead()
+                    b.engine.rest()
+                    delay(left.coerceAtLeast(30_000))
+                }
+            } else {
+                delay(60_000)
+                if (b.idle) b.engine.release()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun App(b: Booking, shown: Boolean = true, openPage: (ServiceTab) -> Unit = {}) {
     // The app opens on the search, so going back from there leaves it.
     BackHandler(b.screen != Screen.Search || (b.busy.isNotEmpty() && !b.connecting)) { b.back() }
     LaunchedEffect(b) { if (b.airports.isEmpty()) b.open() }
+    SaveBrowser(b, shown)
     Box(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(Gray, Color(0xffe7e9ef))))
@@ -186,28 +204,21 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
     ) {
         // Keep the same browser attached and laid out while the native flow covers it.
         Column(Modifier.fillMaxSize()) {
-            if (b.browser && !b.committed) QuickCheck(b::back)
-            if (b.browser && b.committed)
-                Line {
-                    Text(
-                        "Secure payment",
-                        Modifier.weight(1f).padding(start = 12.dp),
+            if (b.browser) QuickCheck(b::back)
+            Box(Modifier.fillMaxSize()) {
+                val next = b.engine.next
+                for (page in listOfNotNull(b.engine.web, next)) key(page) {
+                    AndroidView(
+                        { ctx -> android.widget.FrameLayout(ctx).apply { addView(page) } },
+                        Modifier.fillMaxSize(),
+                        update = {
+                            // A hidden page is slowed down, and then the airline's check can't finish.
+                            val used = if (page === next) b.engine.checking else b.browser || b.busy.isNotEmpty() || (b.engine.checking && next == null)
+                            it.visibility = if (used) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                        },
                     )
-                    val scope = rememberCoroutineScope()
-                    TextButton({ scope.launch { b.copyDiagnostic(b.engine.pageInfo()) } }) {
-                        Text("Copy page info")
-                    }
-                    TextButton(b::back) { Text("Cancel") }
                 }
-            AndroidView(
-                { ctx -> android.widget.FrameLayout(ctx).apply { addView(b.engine.web) } },
-                Modifier.fillMaxSize(),
-                update = {
-                    // A hidden page is slowed down, and then the airline's check can't finish.
-                    it.visibility =
-                        if (b.browser || b.busy.isNotEmpty()) android.view.View.VISIBLE else android.view.View.INVISIBLE
-                },
-            )
+            }
         }
         if (!b.browser)
             Box(
@@ -219,12 +230,12 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
                 AnimatedVisibility(shown, enter = fadeIn(tween(MORPH_MILLIS / 2)), exit = fadeOut(tween(MORPH_MILLIS / 2))) {
                     MorphPage(b.screen == Screen.Search) {
                 Column(Modifier.fillMaxSize()) {
-                        Line {
-                            if (b.screen == Screen.Search || b.screen == Screen.Confirmed) Spacer(Modifier.width(48.dp))
+                        if (b.screen == Screen.Search) ServiceBar(ServiceTab.FLIGHTS, onSelect = openPage)
+                        else Line {
+                            if (b.screen == Screen.Confirmed) Spacer(Modifier.width(48.dp))
                             else IconButton(b::back) { Icon(Icons.Default.ChevronLeft, "Back") }
-                            Box(Modifier.morph("title")) { Title(b.screen.title, 17) }
-                            if (b.screen == Screen.Search) Options(b)
-                            else Spacer(Modifier.width(48.dp))
+                            Title(b.screen.title, 17)
+                            Spacer(Modifier.width(48.dp))
                         }
                     key(b.screen) {
                         Column(
@@ -235,17 +246,17 @@ internal fun App(b: Booking, shown: Boolean = true, openPage: (Mode) -> Unit = {
                             verticalArrangement =
                                 Arrangement.spacedBy(
                                     when (b.screen) {
-                                        Screen.Search -> 22.dp
+                                        Screen.Search -> 16.dp
                                         else -> 16.dp
                                     }
                                 ),
                         ) {
                             when (b.screen) {
-                                Screen.Search -> Search(b, openPage)
+                                Screen.Search -> Search(b)
                                 Screen.Results -> Results(b)
                                 else -> PassengerScreens(b)
                             }
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(if (b.screen == Screen.Search) BOTTOM_BAR else 20.dp))
                         }
                         BookingFooter(b)
                     }
@@ -309,43 +320,3 @@ private fun QuickCheck(cancel: () -> Unit) =
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
-
-@Composable
-private fun Options(b: Booking) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        IconButton({ menu = true }) { Icon(Icons.Default.MoreHoriz, "Options") }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(
-                { Text("Reset browser (clear cookies)") },
-                {
-                    menu = false
-                    b.open(true)
-                },
-            )
-            DropdownMenuItem(
-                { Text("Run native probe (experiment)") },
-                {
-                    menu = false
-                    b.runStep("Checking connection…") { b.copyDiagnostic(b.engine.probe()) }
-                },
-            )
-            DropdownMenuItem(
-                { Text("Native engine (fare + passenger)") },
-                {
-                    b.engine.native = !b.engine.native
-                    menu = false
-                },
-                trailingIcon = { Checkbox(b.engine.native, null) },
-            )
-            DropdownMenuItem(
-                { Text("Saved passengers") },
-                {
-                    menu = false
-                    b.previous = Screen.Search
-                    b.screen = Screen.Saved
-                },
-            )
-        }
-    }
-}

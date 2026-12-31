@@ -20,11 +20,15 @@ class BookingFlowTest {
     private val posts = mutableListOf<String>()
     private val profileFile = "profiles-test-" + UUID.randomUUID()
     private var webMode = false
+    private var shown by mutableStateOf(true)
+    private var airportsFile = "airports-${UUID.randomUUID()}.json"
     private lateinit var navigation: WebViewClient
     private var expired = false
     private var delayConfirmation = false
     private var wantsTap = false
     private var refusesBooking = false
+    private var losesAnswers = false
+    private var searchFails = ""
     private lateinit var booking: Booking
 
     // What a form sends can't be seen from here, so the page notes it.
@@ -39,6 +43,9 @@ class BookingFlowTest {
     // issuer, or payment request in this suite can leave the test transports.
     private val browser =
         object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail) =
+                navigation.onRenderProcessGone(view, detail)
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 navigation.shouldOverrideUrlLoading(view, request)
 
@@ -51,8 +58,27 @@ class BookingFlowTest {
                         "maldivian.aero" ->
                             if (request.url.path == "/EXTMPI/payment.action")
                                 """
-                            <input type="checkbox" id="terms_agree">
-                            <button id="form-submit" onclick="if(document.querySelector('#terms_agree').checked) location.href='${bank.gateway}'">Continue</button>
+                            <div id="mpi-content" class="invisible">
+                            <form id="form-submit" action="${bank.gateway}?t=x" method="get">
+                              <input type="checkbox" id="terms_agree"><input id="btn-submit" type="submit" value="Proceed to Payment">
+                            </form></div>
+                            <script>
+                            // Like the airline's own: ready late, the first try fails, and it cancels when left open.
+                            setTimeout(() => {
+                              const form = document.querySelector('#form-submit'), button = document.querySelector('#btn-submit');
+                              document.querySelector('#mpi-content').className = '';
+                              let told = 0;
+                              form.addEventListener('submit', e => {
+                                e.preventDefault();
+                                if (!document.querySelector('#terms_agree').checked) return;
+                                button.disabled = true;
+                                setTimeout(() => {
+                                  button.disabled = false;
+                                  if (++told > 1) { form.submit(); setTimeout(() => location.href = 'https://book.maldivian.aero/cancelled', 3000); }
+                                }, 300);
+                              });
+                            }, 1200);
+                            </script>
                         """
                             else
                                 """
@@ -66,7 +92,10 @@ class BookingFlowTest {
                   <input name="cf-turnstile-response" value="${if (wantsTap) "" else "fixture"}">
                 </form></body></html>"""
                         "book.maldivian.aero" ->
-                            if (request.url.path.orEmpty().contains("BookTripPlan.action")) {
+                            if (request.url.path == "/cancelled") {
+                                posts.add("cancelled")
+                                ""
+                            } else if (request.url.path.orEmpty().contains("BookTripPlan.action")) {
                                 posts.add("BookTripPlan")
                                 val sent = URLDecoder.decode(CookieManager.getInstance().getCookie("https://book.maldivian.aero/").orEmpty().substringAfter("niyamitest=").substringBefore(";"), "UTF-8")
                                 check(listOf("PAGE_TICKET=hold", "REC_LOC=TEST01", "PAYMENT_TYPE=EXT").all { it in sent }) { sent }
@@ -81,6 +110,8 @@ class BookingFlowTest {
                                         request.url.getQueryParameter("to") != "GAN"
                                 )
                                     "Invalid route"
+                                else if (searchFails.isNotEmpty())
+                                    """<script>window.pageDefinitionConfig={"pageId":"GERR","pageData":{"errorList":{"globalErrors":{"E":[$searchFails]}},"business":{}}};</script>"""
                                 else
                                     """
                     <script>
@@ -176,12 +207,16 @@ class BookingFlowTest {
             }
         }
 
-    private fun launch() {
+    private fun launch(whole: Boolean = false, day: Boolean = true) {
         ui.setContent {
             val scope = rememberCoroutineScope()
             booking = remember {
                 val web =
                     object : WebView(ui.activity) {
+                        // As browser 159 does with a question that is open when the page is replaced.
+                        override fun evaluateJavascript(script: String, result: android.webkit.ValueCallback<String>?) =
+                            super.evaluateJavascript(script, if (losesAnswers && "submit()" in script) null else result)
+
                         override fun postUrl(url: String, postData: ByteArray) {
                             // Android does not expose POST bodies to shouldInterceptRequest.
                             // Consume the form locally before a browser request can be sent.
@@ -198,17 +233,19 @@ run {
                 navigation = web.webViewClient
                 engine.native = !webMode
                 engine.web.webViewClient = browser
+                engine.dress = { it.webViewClient = browser }
                 Booking(
                     engine,
                     scope,
                     PassengerStore(ui.activity, profileFile),
                     FlightTickets(ui.activity, "$profileFile-flights"),
-                ) {
-                    Bank(bank.client, askEvery = 100)
-                }
+                    { Bank(bank.client, askEvery = 100) },
+                    java.io.File(ui.activity.filesDir, airportsFile),
+                )
             }
-            App(booking)
+            if (whole) Home(booking) { androidx.lifecycle.ViewModelProvider(ui.activity)[me.yazak.niyami.rtl.RtlModel::class.java] } else App(booking, shown)
         }
+        if (day) ui.runOnIdle { booking.departPicked = true }
     }
 
     private fun waitFor(text: String) {
@@ -228,13 +265,15 @@ run {
 
     @org.junit.After
     fun cleanup() {
+        keepsPageFor = 45_000
+        java.io.File(ui.activity.filesDir, airportsFile).delete()
         ui.activity.noBackupFilesDir.resolve(profileFile).delete()
         ui.activity.noBackupFilesDir.resolve("$profileFile-flights").delete()
     }
 
     @Test
     fun tripAndPassengerControlsRespectReturnAndInfantLimits() {
-        launch()
+        launch(day = false)
         waitFor("Search Flights")
         // It is the only home screen, so nothing leads back from it.
         ui.onNodeWithContentDescription("Home").assertDoesNotExist()
@@ -252,11 +291,14 @@ run {
             assertEquals("MLE", booking.from)
             assertEquals("GAN", booking.to)
         }
-        val date = booking.date.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
-        ui.onNodeWithText(date).performClick()
-        ui.onNodeWithText("Depart").assertExists()
+        val date = booking.date.format(java.time.format.DateTimeFormatter.ofPattern("d-M-yy"))
+        // Nothing is searched for before a day is chosen.
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        ui.onNodeWithText(date).assertDoesNotExist()
         ui.onNodeWithText("Done").performClick()
-        ui.onNodeWithText("1 person").performClick()
+        ui.onNodeWithText(date).assertExists()
+        ui.runOnIdle { assertEquals("", booking.busy) }
+        ui.onNodeWithText("1 Person").performClick()
         ui.onNodeWithContentDescription("Remove Adults").assertIsNotEnabled()
         ui.onNodeWithContentDescription("Add Infants").performClick()
         ui.onNodeWithContentDescription("Add Infants").assertIsNotEnabled()
@@ -265,9 +307,11 @@ run {
         ui.onNodeWithContentDescription("Remove Adults").performClick()
         ui.onNodeWithContentDescription("Add Children").performClick()
         ui.onNodeWithText("Done").performClick()
-        ui.onNodeWithText("3 people").assertExists()
+        ui.onNodeWithText("3 People").assertExists()
         ui.onNodeWithText("One way").performClick()
         ui.onNodeWithText("Return").assertExists()
+        // The way back starts on the same day, and both show on one card.
+        ui.onAllNodesWithText(date).assertCountEquals(2)
         ui.onNodeWithText("Search Flights").performScrollTo().performClick()
         waitFor("Select Flight")
         ui.onNodeWithText("Economy").assertHasNoClickAction()
@@ -275,10 +319,129 @@ run {
     }
 
     @Test
-    fun savedPassengerEditAutofillAndDelete() {
+    fun theAirlinePageIsUnloadedOnOtherPagesAndASearchStillWorks() {
+        keepsPageFor = 500
         launch()
         waitFor("Search Flights")
-        ui.onNodeWithContentDescription("Options").performClick()
+        fun url() = ui.runOnUiThread<String?> { booking.engine.web.url }
+        fun waitForUrl(start: String) = ui.waitUntil(15000) { url().orEmpty().startsWith(start) }
+        waitForUrl("https://maldivian.aero")
+        ui.runOnUiThread { shown = false }
+        waitForUrl("about:blank")
+        ui.runOnUiThread { shown = true }
+        waitForUrl("https://maldivian.aero")
+        // Also when it was unloaded and is not back yet.
+        ui.runOnUiThread { booking.engine.stop(); booking.engine.web.loadUrl("about:blank") }
+        waitForUrl("about:blank")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        // Never during a booking.
+        ui.runOnUiThread { shown = false }
+        ui.waitForIdle()
+        assertTrue(url().orEmpty(), !url().orEmpty().startsWith("about:"))
+    }
+
+    @Test
+    fun anotherSearchIsReadyWhileTheResultsShow() {
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        val results = booking.engine.web
+        ui.waitUntil(15000) { booking.engine.next != null && !booking.engine.checking }
+        val ready = booking.engine.next
+        // Booking goes on from the page of the results.
+        assertTrue(booking.engine.web === results)
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Search Flights")
+        ui.waitUntil(15000) { booking.engine.web === ready && booking.engine.next == null }
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        // Once a flight is chosen, there is nothing to get ready for.
+        ui.waitUntil(15000) { booking.engine.next != null }
+        ui.onNodeWithText("Economy").performScrollTo()
+        ui.runOnUiThread { booking.select(booking.offers.first()) }
+        ui.waitUntil(15000) { booking.screen == Screen.Details || booking.error.isNotBlank() }
+        assertEquals("", booking.error)
+        assertEquals(null, booking.engine.next)
+    }
+
+    @Test
+    fun theAirlinesErrorPageIsAnsweredAtOnce() {
+        searchFails = """{"code":"9200","message":"We are unable to find departing flights. (9200 [17601])"}"""
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performClick()
+        waitFor("No flights on that date. Try another day.")
+        ui.runOnUiThread { booking.back() }
+        searchFails = """{"code":"1","message":"The system is busy. (1 [2])"}"""
+        ui.onNodeWithText("Search Flights").performClick()
+        ui.waitUntil(15000) { booking.error.isNotBlank() }
+        ui.runOnUiThread {
+            assertEquals("Maldivian couldn't search: The system is busy. Try again in a moment.", booking.error)
+            assertEquals(Screen.Search, booking.screen)
+        }
+    }
+
+    @Test
+    fun anAnswerThatNeverComesDoesNotStopASearch() {
+        losesAnswers = true
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performClick()
+        waitFor("MVR 1,687")
+    }
+
+    @Test
+    fun theAppOutlivesTheAirlinePage() {
+        launch()
+        waitFor("Search Flights")
+        val first = booking.engine.web
+        ui.waitUntil(15000) { ui.runOnUiThread<String?> { first.url }.orEmpty().startsWith("https://maldivian.aero") }
+        // Makes Android close the page as it does when memory runs out.
+        ui.runOnUiThread { first.loadUrl("chrome://crash") }
+        ui.waitUntil(15000) { booking.engine.web !== first }
+        ui.onNodeWithText("Search Flights").assertExists()
+        assertEquals("", booking.error)
+    }
+
+    @Test
+    fun theAppOutlivesThePagesItOpenedAhead() {
+        launch()
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+        ui.waitUntil(15000) { booking.engine.next != null }
+        // All pages share one process, so they go together.
+        val ahead = booking.engine.next!!
+        ui.runOnUiThread { ahead.loadUrl("chrome://crash") }
+        ui.waitUntil(20000) { booking.engine.next !== ahead }
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Search Flights")
+        ui.onNodeWithText("Search Flights").performScrollTo().performClick()
+        waitFor("Select Flight")
+    }
+
+    @Test
+    fun theAirportsOfTheLastTimeShowAtOnce() {
+        java.io.File(ui.activity.filesDir, airportsFile).writeText("""{"airports":{"MLE":["Male"],"HAQ":["Hanimaadhoo"]},"routes":{"MLE":"HAQ","HAQ":"MLE"}}""")
+        launch()
+        ui.runOnUiThread {
+            assertEquals("HAQ", booking.to)
+            assertEquals("", booking.busy)
+        }
+        // The airline's own list takes their place.
+        ui.waitUntil(15000) { "GAN" in booking.airports }
+        assertEquals("GAN", booking.to)
+        assertTrue("GAN" in java.io.File(ui.activity.filesDir, airportsFile).readText())
+    }
+
+    @Test
+    fun savedPassengerEditAutofillAndDelete() {
+        launch(whole = true)
+        waitFor("Search Flights")
+        ui.onNodeWithContentDescription("Account").performClick()
+        ui.onNodeWithText("Clear cookies").assertExists()
         ui.onNodeWithText("Saved passengers").performClick()
         ui.onNodeWithText("Add passenger").performClick()
         ui.onNodeWithText("Save").assertIsNotEnabled()
@@ -298,6 +461,11 @@ run {
             ui.activity.noBackupFilesDir.resolve(profileFile).readText().contains("TEST1234")
         )
         ui.onNodeWithContentDescription("Back").performClick()
+        // Back to where they were opened from.
+        ui.onNodeWithText("Clear cookies").assertExists()
+        // The bar comes back once the keyboard is gone.
+        ui.waitUntil(5000) { ui.onAllNodesWithContentDescription("Home").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Home").performClick()
         ui.onNodeWithText("Search Flights").performClick()
         waitFor("Select Flight")
         ui.onNodeWithText("Economy").performClick()
@@ -401,7 +569,7 @@ run {
         assertFalse(booking.browser)
         assertEquals(listOf("/${bank.id}/paynow"), bank.steps)
         ui.onNodeWithContentDescription("Back").performClick()
-        waitFor("Book a flight")
+        waitFor("Search Flights")
     }
 
     @Test
@@ -460,7 +628,7 @@ run {
         waitFor("You're booked")
         ui.onNodeWithText("PAID01").assertExists()
         ui.onNodeWithText("Done").performClick()
-        waitFor("Book a flight")
+        waitFor("Search Flights")
         ui.onNodeWithContentDescription("Your tickets, 1").performScrollTo().performClick()
         ui.onNodeWithText("PAID01").performScrollTo().performClick()
         ui.onNodeWithText("Booking reference").assertExists()
@@ -476,5 +644,23 @@ run {
         assertTrue("PAID01" !in String(written, Charsets.ISO_8859_1))
         assertEquals(1, posts.count { it == "BookTripPlan" })
         assertEquals(6, posts.size)
+    }
+
+    @Test
+    fun theBarAtTheBottomIsOnFirstPagesOnly() {
+        launch(whole = true)
+        waitFor("Search Flights")
+        ui.onNodeWithContentDescription("Logs").performClick()
+        ui.onNodeWithText("Search Flights").assertDoesNotExist()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("Search Flights").performClick()
+        waitFor("Select Flight")
+        ui.onNodeWithContentDescription("Account").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Account").assertExists()
+        ui.onNodeWithText("Taxi").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Taxis aren't here yet").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Flights").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Search Flights").fetchSemanticsNodes().isNotEmpty() }
     }
 }

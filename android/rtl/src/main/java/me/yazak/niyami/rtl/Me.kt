@@ -56,7 +56,10 @@ class Me(private val ask: () -> Unit) {
     var request by mutableIntStateOf(0)
         private set
     internal var attempt by mutableIntStateOf(0)
-    private var quiet = false
+    private var quiet by mutableStateOf(false)
+
+    /** Whether to show that it is being looked for. The app also does so by itself, which is nothing to wait for. */
+    val searching get() = locating && !quiet
 
     /** [quietly] means without asking to choose a place when it can't be found. */
     fun locate(quietly: Boolean = false) {

@@ -17,6 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,6 +96,9 @@ data class MapScene(
     val boats: Boolean = false,
     val focus: Focus? = null,
 )
+
+/** What the map shows before it has loaded. */
+internal val SEA = Color(0xFFCDE7E4)
 
 private const val MAP_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
 private val MALE = LatLng(4.1745, 73.5085)
@@ -351,7 +357,7 @@ fun TransitMap(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder()
                     .target(points.first().toLatLng())
-                    .zoom(if (focus.around) NEARBY_ZOOM else 15.0)
+                    .zoom(if (focus.around) NEARBY_ZOOM else 15.5)
                     .padding(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble())
                     .build(),
             )
@@ -387,7 +393,7 @@ private fun rememberMapView(onReady: (MapLibreMap) -> Unit): MapView {
         MapLibre.getInstance(context)
         val options = MapLibreMapOptions.createFromAttributes(context)
             .camera(CameraPosition.Builder().target(MALE).zoom(11.0).build())
-            .foregroundLoadColor(0xFFCDE7E4.toInt())
+            .foregroundLoadColor(SEA.toArgb())
             .minZoomPreference(4.0)
             .maxZoomPreference(18.0)
             .rotateGesturesEnabled(false)
@@ -401,6 +407,10 @@ private fun rememberMapView(onReady: (MapLibreMap) -> Unit): MapView {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             // With a keyboard, Android would darken the whole map to show that it has the focus.
             defaultFocusHighlightEnabled = false
+            // Its surface only looks for its size when the window draws, which a quiet page may not do for long.
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) post { rootView.invalidate() }
+            }
             onCreate(null)
             getMapAsync(onReady)
         }
@@ -457,12 +467,15 @@ private suspend fun animateVehicles(
     while (true) {
         // Drawing them takes a lot of power.
         if (hidden()) snapshotFlow(hidden).first { !it }
+        // Asking for frames wakes the phone, so only when there is something to move.
+        if (shown?.isEmpty() == true && vehicles().isEmpty()) snapshotFlow { vehicles().isEmpty() }.first { !it }
+        val pause = (paceOf(vehicles(), followed()) - (System.nanoTime() - drawnAt)) / 1_000_000
+        // Until just before the frame that is wanted.
+        if (pause > 20) delay(pause - 12)
         val nanos = withFrameNanos { it }
         val current = vehicles()
         val target = followed()
-        val inCrowd = target == null && current.any { it.line != null }
-        val wait = if (target != null) 0 else if (inCrowd) CROWD_NANOS else FRAME_NANOS
-        if (nanos - drawnAt < wait) continue
+        if (nanos - drawnAt < paceOf(current, target)) continue
         val passed = (nanos - drawnAt) / 1e9
         drawnAt = nanos
         val time = nanos / 1e9
@@ -499,16 +512,23 @@ private suspend fun animateVehicles(
         shown = next
         val features = next.values.sortedBy { it.followed }.map { item ->
             val line = item.vehicle.line
-            val face = "face ${item.vehicle.color} ${line?.number.orEmpty()}"
+            // One that has not moved yet is seen from its side.
+            val (view, turn) = busView(item.course ?: 90.0)
+            val face = if (boats) "boat ${item.vehicle.color} ${line?.number.orEmpty()}" else "bus ${item.vehicle.color} $view"
             if (pictures.add(face)) {
-                val icon = context.getDrawable(if (boats) R.drawable.ic_boat else R.drawable.ic_bus)
-                style.addImage(face, vehicleFace(context, item.vehicle.color, line?.number, icon))
+                style.addImage(
+                    face,
+                    if (boats) vehicleFace(context, item.vehicle.color, line?.number, context.getDrawable(R.drawable.ic_boat))
+                    else busPicture(context, item.vehicle.color, view),
+                )
             }
             val points = item.course != null && !item.stopped
             Feature.fromGeometry(item.point.toPoint()).apply {
                 addStringProperty("id", item.vehicle.vehicle.id)
                 addStringProperty("face", face)
-                addStringProperty("base", if (points) POINTER else BASE)
+                if (boats) addStringProperty("base", if (points) POINTER else BASE)
+                addNumberProperty("turn", if (boats) 0.0 else turn)
+                if (!boats && line != null) addStringProperty("number", line.number)
                 addNumberProperty("course", if (points) item.course else 0.0)
                 addBooleanProperty("stopped", item.stopped)
                 // Many at once would hide each other, so those are smaller.
@@ -517,6 +537,13 @@ private suspend fun animateVehicles(
         }
         style.show(VEHICLES, features)
     }
+}
+
+/** The time between two drawings. */
+private fun paceOf(vehicles: List<MapVehicle>, followed: String?) = when {
+    followed != null -> 0L
+    vehicles.any { it.line != null } -> CROWD_NANOS
+    else -> FRAME_NANOS
 }
 
 private fun Drawn.looksLike(other: Drawn, least: Double) = vehicle.color == other.vehicle.color &&
@@ -683,7 +710,16 @@ private fun addLayers(context: Context, style: Style) {
     )
     fun vehicles(id: String) = SymbolLayer(id, VEHICLES)
         .withProperties(P.iconAllowOverlap(true), P.iconIgnorePlacement(true), P.iconSize(get("size")))
-    style.addLayer(vehicles("vehicle-bases").withProperties(P.iconImage(get("base")), P.iconRotate(get("course"))))
-    style.addLayer(vehicles(VEHICLES).withProperties(P.iconImage(get("face"))))
+    style.addLayer(vehicles("vehicle-bases").withProperties(P.iconImage(get("base")), P.iconRotate(get("course"))).withFilter(raw("""["has", "base"]""")))
+    style.addLayer(vehicles(VEHICLES).withProperties(P.iconImage(get("face")), P.iconRotate(get("turn"))))
+    // Which route a bus is on, when those of several are shown.
+    style.addLayer(
+        SymbolLayer("vehicle-numbers", VEHICLES)
+            .withProperties(
+                P.textField(get("number")), P.textFont(FONTS), P.textSize(11f), P.textColor(ink), P.textHaloColor(surface), P.textHaloWidth(1.75f),
+                P.textOffset(arrayOf(0f, 1.7f)), P.textAllowOverlap(true), P.textIgnorePlacement(true),
+            )
+            .withFilter(raw("""["has", "number"]""")),
+    )
     style.addLayer(vehicles("vehicle-pauses").withProperties(P.iconImage(PAUSE)).withFilter(raw("""["get", "stopped"]""")))
 }

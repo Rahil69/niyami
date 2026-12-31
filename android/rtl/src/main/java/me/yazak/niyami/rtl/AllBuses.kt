@@ -3,10 +3,12 @@ package me.yazak.niyami.rtl
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -42,7 +44,7 @@ data class Bounds(val west: Double, val south: Double, val east: Double, val nor
         south < other.north + MARGIN && north > other.south - MARGIN
 }
 
-private fun boundsOf(points: List<LngLat>) =
+internal fun boundsOf(points: List<LngLat>) =
     Bounds(points.minOf { it.lng }, points.minOf { it.lat }, points.maxOf { it.lng }, points.maxOf { it.lat })
 
 /** A vehicle on the map, with what it needs to be drawn. */
@@ -59,25 +61,29 @@ data class MapVehicle(
  * The buses of every route that is in view, for when no route is open.
  *
  * RTL only answers for one route at a time, so this leaves out what can't be seen, and
- * does nothing while [on] is false or the app is in the background.
+ * does nothing while [on] is false, the map is [covered] or the app is in the background.
  */
 @Composable
-fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: Bounds?, on: Boolean): List<MapVehicle> {
+fun rememberAllBuses(rtl: Transport, lines: List<Line>?, view: () -> Bounds?, on: Boolean, covered: Boolean): List<MapVehicle> {
     class Known(val asked: Long, val answered: Long?, val vehicles: List<Vehicle>)
 
     val areas = remember(lines) {
         lines.orEmpty().filter { it.service == Service.BUS && it.stops.isNotEmpty() }
             .associate { line -> line.id to boundsOf(line.stops.map { it.point }) }
     }
-    val inView = remember(areas, view) { if (view == null) emptySet() else areas.filterValues { it.touches(view) }.keys.toSet() }
+    val latestView by rememberUpdatedState(view)
+    // Changes with the routes in view, and not with every movement of the map.
+    val inView by remember(areas) {
+        derivedStateOf { latestView()?.let { seen -> areas.filterValues { it.touches(seen) }.keys.toSet() }.orEmpty() }
+    }
     val known = remember { mutableMapOf<String, Known>() }
     var shown by remember { mutableStateOf(emptyMap<String, List<Vehicle>>()) }
     // They hardly ever change, so each is loaded once.
     val roads = remember { mutableStateMapOf<String, List<LngLat>>() }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(on, inView, lifecycle) {
-        if (!on || inView.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(on, covered, inView, lifecycle) {
+        if (!on || covered || inView.isEmpty()) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val now = SystemClock.elapsedRealtime()

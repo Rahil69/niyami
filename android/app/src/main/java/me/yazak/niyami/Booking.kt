@@ -1,5 +1,8 @@
 package me.yazak.niyami
 
+import java.io.File
+import org.json.JSONObject
+
 import android.util.Log
 import androidx.compose.runtime.*
 import java.time.LocalDate
@@ -9,7 +12,7 @@ import kotlinx.coroutines.*
 import me.yazak.niyami.pay.CardPayment
 
 enum class Screen(val title: String) {
-    Search("Book a flight"),
+    Search("Flights"),
     Results("Select Flight"),
     Details("Passengers"),
     Saved("Saved passengers"),
@@ -25,6 +28,8 @@ class Booking(
     val store: PassengerStore = PassengerStore(engine.web.context),
     val tickets: FlightTickets = FlightTickets(engine.web.context),
     private val bankFactory: () -> Bank = { Bank() },
+    /** The airports of the last time, so that the app needn't wait for them again. */
+    private val kept: File = File(engine.web.context.filesDir, "airports.json"),
 ) {
     var screen by mutableStateOf(Screen.Search)
     var busy by mutableStateOf("")
@@ -45,6 +50,27 @@ class Booking(
     var date by mutableStateOf(LocalDate.now().plusDays(7))
     var end by mutableStateOf(LocalDate.now().plusDays(10))
     val counts = mutableStateListOf(1, 0, 0)
+
+    /** Until a day is chosen its tile only says what it is for. */
+    var departPicked by mutableStateOf(false)
+    var returnPicked by mutableStateOf(false)
+    private var returnChosen = false
+
+    /** The way back starts on the same day, until another is chosen for it. */
+    fun departOn(day: LocalDate) {
+        date = day
+        departPicked = true
+        if (!returnChosen || end < day) {
+            end = day
+            returnPicked = true
+        }
+    }
+
+    fun returnOn(day: LocalDate) {
+        end = maxOf(day, date)
+        returnPicked = true
+        returnChosen = true
+    }
     var nationality by mutableStateOf("MV")
     var offers by mutableStateOf(emptyList<Fare>())
     lateinit var selected: Fare
@@ -63,11 +89,18 @@ class Booking(
     init {
         runCatching { store.load() }.onFailure { error = "Couldn't read saved passengers." }
         runCatching { tickets.load() }.onFailure { error = "Couldn't read your tickets." }
+        runCatching { if (kept.exists()) use(JSONObject(kept.readText())) }.onFailure { kept.delete() }
     }
 
     /** The airports are still being loaded, which leaves the rest of the app usable. */
     val connecting
         get() = busy.isNotEmpty() && airports.isEmpty()
+
+    /** Nothing is being searched, booked or paid, so the airline's page isn't needed. */
+    val idle
+        get() =
+            screen == Screen.Search && busy.isEmpty() && airports.isNotEmpty() && !browser &&
+                !committed && card.check == null
 
     val canCancel
         get() =
@@ -82,7 +115,7 @@ class Booking(
                 val cancellingPayment =
                     screen == Screen.Review && committed && !paid && !paymentSent
                 job?.cancel()
-                engine.web.stopLoading()
+                engine.stop()
                 if (cancellingPayment) engine.cancelHold()
                 if (cancellingPayment)
                     error =
@@ -112,6 +145,7 @@ class Booking(
     fun runStep(message: String, block: suspend () -> Unit) {
         if (busy.isNotEmpty()) return
         busy = message
+        engine.wake()
         problem = ""
         job =
             // Every WebView call, including those following a native HTTP step, must run on the UI
@@ -134,6 +168,8 @@ class Booking(
                                 "Payment status unknown. Check with your bank and Maldivian before trying again. $reference"
                             committed ->
                                 "Seats may be held. Check with Maldivian before retrying. $reference"
+                            e is TimeoutCancellationException ->
+                                "Maldivian is taking too long to answer. Check your connection and try again."
                             e is IllegalStateException && e !is CancellationException ->
                                 e.message ?: "Please try again."
                             else ->
@@ -148,13 +184,6 @@ class Booking(
                     browser = false
                 }
             }
-    }
-
-    fun copyDiagnostic(text: String) {
-        val clipboard =
-            engine.web.context.getSystemService(android.content.ClipboardManager::class.java)
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Niyami diagnostic", text))
-        error = "$text\n\nCopied to clipboard."
     }
 
     /** Goes to the search. The airports are loaded once, unless they are [reset]. */
@@ -174,19 +203,38 @@ class Booking(
                     unreachable = true
                     return@runStep
                 }
-            val names = catalog.obj("airports")
-            val map = catalog.obj("routes")
-            airports =
-                names.keys().asSequence().associateWith { names.getJSONArray(it).optString(0, it) }
-            routes =
-                map.keys()
-                    .asSequence()
-                    .filter { it in airports }
-                    .associateWith { code ->
-                        map.str(code).split(",").map { it.trim() }.filter { it in airports }
-                    }
-            chooseRoute()
+            keep(catalog)
         }
+    }
+
+    /** Reads the airports again behind the search, in case they changed. */
+    suspend fun refreshAirports() {
+        try {
+            keep(engine.catalog(false))
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            // Those of the last time still do.
+        }
+    }
+
+    private fun keep(catalog: JSONObject) {
+        use(catalog)
+        runCatching { kept.writeText(catalog.toString()) }
+    }
+
+    private fun use(catalog: JSONObject) {
+        val names = catalog.obj("airports")
+        val map = catalog.obj("routes")
+        val known = names.keys().asSequence().associateWith { names.getJSONArray(it).optString(0, it) }
+        val found =
+            map.keys()
+                .asSequence()
+                .filter { it in known }
+                .associateWith { code -> map.str(code).split(",").map { it.trim() }.filter { it in known } }
+        if (found.isEmpty()) return
+        routes = found
+        airports = known
+        chooseRoute()
     }
 
     private fun chooseRoute() {
@@ -244,6 +292,7 @@ class Booking(
                 error = "Those results had expired. Please pick your flight again."
                 return@runStep
             }
+            engine.dropNext()
             selected = fare
             val types = listOf("ADT", "CHD", "INF")
             val labels = listOf("Adult", "Child", "Infant")
@@ -343,10 +392,9 @@ class Booking(
                     "PURC",
                 )
             reference = engine.payment.str("recLoc").ifBlank { reference }
-            busy = "Opening the payment…"
+            busy = "Booking with Maldivian…"
             val client = bankFactory()
-            engine.checkout(client) { browser = it }
-            browser = false
+            engine.checkout(client) { busy = it }
             if (client.alreadyPaid) finishPayment(client)
             else {
                 bank = client

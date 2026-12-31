@@ -8,6 +8,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -201,7 +203,8 @@ class RtlClient(
             throw TransportError(Reason.OFFLINE, error)
         }
         return try {
-            read(Json.parseToJsonElement(text))
+            // Live positions are asked for by the screen, which should not wait for this.
+            withContext(Dispatchers.Default) { read(Json.parseToJsonElement(text)) }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -252,11 +255,13 @@ class RtlClient(
         return loading.await() as T
     }
 
-    private fun <T> restore(key: String, entry: Entry, time: Long, serializer: KSerializer<T>) {
+    private suspend fun <T> restore(key: String, entry: Entry, time: Long, serializer: KSerializer<T>) {
         entry.checkedKept = true
-        val item = kept.read(key) ?: return
-        // A newer version of the app can store something else.
-        val value = runCatching { Json.decodeFromString(serializer, item.text) }.getOrNull() ?: return
+        val (item, value) = withContext(Dispatchers.Default) {
+            val item = kept.read(key) ?: return@withContext null
+            // A newer version of the app can store something else.
+            runCatching { Json.decodeFromString(serializer, item.text) }.getOrNull()?.let { item to it }
+        } ?: return
         entry.value = value
         entry.loaded = true
         entry.expires = item.saved + time

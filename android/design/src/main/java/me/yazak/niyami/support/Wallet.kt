@@ -17,8 +17,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,8 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -55,23 +62,61 @@ class WalletTicket(
     val turn: Float = 0f,
 )
 
-private val WIDTH = 280.dp
-private val BACK = 210.dp
-private val POCKET = 150.dp
-/** How far the front ticket sticks out above the wallet, and the one behind it above that. */
-private val OUT = 24.dp
-private val BEHIND = 40.dp
+private val FRONT = 211.dp
+
+/** How far the front ticket sticks out above the front, and the one behind it above that. */
+private val OUT = 91.dp
+private val BEHIND = 11.dp
+
+/** How far each lighter layer looks out above the front. */
+private val LIGHT = 15.4.dp
+private val MIDDLE = 7.7.dp
 private const val SHOWN = 2
 
-private val LeatherDark = Color(0xFF1B3A6B)
-private val LeatherDeep = Color(0xFF17335F)
-private val LeatherLight = Color(0xFF285C98)
-private val Stitch = Color(0xFF6FA3D8)
-private val Plane = Color(0xFF2F6FB5)
+private val Leather = listOf(Color(0xFF0F5C9C), Color(0xFF0D4B7E), Color(0xFF0C3663))
+private val LeatherLight = Color(0xFFC0E9FF)
+private val LeatherMiddle = Color(0xFF8FCDF3)
+private val Stitch = Color(0xFF6FB0DC).copy(alpha = .75f)
+private val Plane = Color(0xFF1273B8)
+private val PlaneTrail = Color(0xFF9FD0EF)
+private val TicketText = Color(0xFF6D717C)
+
+/** The front of a wallet: round corners, and a dip in the middle of the top to take tickets out by. */
+private class WalletShape(private val corner: Dp = 33.dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        fun px(dp: Float) = dp * density.density
+        val w = size.width
+        val h = size.height
+        val middle = w / 2
+        val c = with(density) { corner.toPx() }
+        val k = c * .45f
+        val half = px(45f)
+        val deep = px(15.7f)
+        return Outline.Generic(
+            Path().apply {
+                moveTo(0f, c)
+                cubicTo(0f, k, k, 0f, c, 0f)
+                lineTo(middle - half, 0f)
+                cubicTo(middle - half + px(16f), 0f, middle - px(17f), deep, middle, deep)
+                cubicTo(middle + px(17f), deep, middle + half - px(16f), 0f, middle + half, 0f)
+                lineTo(w - c, 0f)
+                cubicTo(w - k, 0f, w, k, w, c)
+                lineTo(w, h - c)
+                cubicTo(w, h - k, w - k, h, w - c, h)
+                lineTo(c, h)
+                cubicTo(k, h, 0f, h - k, 0f, h - c)
+                close()
+            },
+        )
+    }
+}
+
+private val Billfold = WalletShape()
+private val Seam = WalletShape(25.dp)
 
 /**
- * The first two of [tickets] in a wallet, which opens all of them. An empty one has [empty]
- * under it: a title and a line of text.
+ * The first of [tickets] in a wallet, with the next behind it. It opens all of them. An empty
+ * one has [empty] under it: a title and a line of text.
  */
 @Composable
 fun Wallet(
@@ -85,33 +130,35 @@ fun Wallet(
     val touches = remember { MutableInteractionSource() }
     val pressed by touches.collectIsPressedAsState()
     val lift by animateDpAsState(if (pressed) 6.dp else 0.dp, label = "lift")
-    val rise = when (shown.size) {
-        0 -> 0.dp
-        1 -> OUT
-        else -> OUT + BEHIND
-    }
+    val rise by animateDpAsState(
+        if (shown.isEmpty()) LIGHT else OUT + BEHIND * (shown.size - 1),
+        spring(.82f, Spring.StiffnessLow), label = "rise",
+    )
     Box(
         Modifier
-            .width(WIDTH)
-            .height(BACK + rise)
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .height(FRONT + rise)
             .then(
                 if (onOpen == null) Modifier
                 else Modifier.clickable(touches, indication = null, role = Role.Button, onClick = onOpen),
             )
             .semantics(mergeDescendants = true) { contentDescription = label },
-        Alignment.BottomCenter,
+        Alignment.TopCenter,
     ) {
-        val round = RoundedCornerShape(26.dp)
-        Box(
-            Modifier.fillMaxWidth().height(BACK).shadow(8.dp, round)
-                .background(Brush.verticalGradient(listOf(LeatherDark, LeatherDeep)), round),
-        )
         // The one in front is drawn last.
         for (at in shown.indices.reversed()) {
-            val top = if (at == 0) rise - OUT else 0.dp
-            Stub(shown[at], Modifier.align(Alignment.TopCenter).offset(y = top - lift).width(if (at == 0) 245.dp else 229.dp))
+            Stub(shown[at], front = at == 0, Modifier.offset(y = rise - OUT - BEHIND * at - lift).fillMaxWidth(.874f * (1 - .05f * at)))
         }
-        Pocket()
+        Box(Modifier.offset(y = rise - LIGHT).fillMaxWidth().height(FRONT).padding(horizontal = 15.dp).background(LeatherLight, Billfold))
+        Box(Modifier.offset(y = rise - MIDDLE).fillMaxWidth().height(FRONT).padding(horizontal = 7.5.dp).background(LeatherMiddle, Billfold))
+        Canvas(Modifier.offset(y = rise).fillMaxWidth().height(FRONT).background(Brush.verticalGradient(Leather), Billfold)) {
+            val inset = 8.dp.toPx()
+            val seam = Seam.createOutline(Size(size.width - inset * 2, size.height - inset * 2), layoutDirection, this)
+            translate(inset, inset) {
+                drawOutline(seam, Stitch, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
+            }
+        }
     }
     if (tickets.isEmpty()) {
         Column(Modifier.padding(horizontal = 18.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
@@ -121,58 +168,40 @@ fun Wallet(
     }
 }
 
+/** The head of a ticket. The rest of it is in the wallet, and of one that isn't in [front] only the edge shows. */
 @Composable
-private fun Pocket() {
-    val shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
-    Canvas(
-        Modifier.fillMaxWidth().height(POCKET).shadow(6.dp, shape)
-            .background(Brush.verticalGradient(listOf(LeatherLight, LeatherDeep)), shape),
-    ) {
-        val inset = 8.dp.toPx()
-        drawRoundRect(
-            Stitch,
-            Offset(inset, inset),
-            Size(size.width - inset * 2, size.height - inset * 2),
-            CornerRadius(16.dp.toPx()),
-            Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))),
-        )
+private fun Stub(ticket: WalletTicket, front: Boolean, modifier: Modifier) {
+    Column(modifier.height(150.dp).clip(ConcaveCard).background(Theme.surface).then(if (front) Modifier else Modifier.border(1.dp, Theme.line, ConcaveCard)).padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+        if (!front) return@Column
+        // As much of a ticket shows with any text size, so its letters don't grow either.
+        val density = LocalDensity.current
+        fun style(size: Int, weight: FontWeight) = with(density) {
+            Theme.sans(size, weight).copy(fontSize = size.dp.toSp(), lineHeight = (size * 1.2f).dp.toSp())
+        }
+        // Islands have names where airports have codes.
+        val name = style(if (maxOf(ticket.names.first.length, ticket.names.second.length) > 5) 15 else 24, FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(ticket.names.first, style = name, color = Theme.ink, maxLines = 1)
+            Dashes(PlaneTrail, Modifier.weight(1f).padding(horizontal = 8.dp))
+            Icon(ticket.icon, null, Modifier.size(18.dp).rotate(ticket.turn), tint = Plane)
+            Dashes(PlaneTrail, Modifier.weight(1f).padding(horizontal = 8.dp))
+            Text(ticket.names.second, style = name, color = Theme.ink, maxLines = 1)
+        }
+        val small = style(12, FontWeight.Normal)
+        @Composable
+        fun RowScope.Small(text: String, side: TextAlign, share: Float) =
+            Text(text, Modifier.weight(share), TicketText, style = small, textAlign = side, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.padding(vertical = 7.dp)) {
+            Small(ticket.details.first, TextAlign.Start, 1f)
+            Small(ticket.date, TextAlign.Center, 1.2f)
+            Small(ticket.details.second, TextAlign.End, 1f)
+        }
+        Dashes(Theme.line, Modifier.fillMaxWidth())
     }
 }
 
-/** The head of a ticket. The rest of it is in the wallet. */
 @Composable
-private fun Stub(ticket: WalletTicket, modifier: Modifier) = Column(
-    modifier.height(130.dp).clip(ConcaveCard).background(Theme.surface).border(1.dp, Theme.line, ConcaveCard)
-        .padding(horizontal = 18.dp, vertical = 12.dp),
-) {
-    // As much of a ticket shows with any text size, so its letters don't grow either.
-    val density = LocalDensity.current
-    fun style(size: Int, weight: FontWeight) = with(density) {
-        Theme.sans(size, weight).copy(fontSize = size.dp.toSp(), lineHeight = (size * 1.2f).dp.toSp())
-    }
-    // Islands have names where airports have codes.
-    val name = style(if (maxOf(ticket.names.first.length, ticket.names.second.length) > 5) 14 else 21, FontWeight.SemiBold)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(ticket.names.first, style = name, color = Theme.ink, maxLines = 1)
-        Dashes(Plane.copy(alpha = .5f), Modifier.weight(1f).padding(horizontal = 10.dp))
-        Icon(ticket.icon, null, Modifier.size(20.dp).rotate(ticket.turn), tint = Plane)
-        Dashes(Plane.copy(alpha = .5f), Modifier.weight(1f).padding(horizontal = 10.dp))
-        Text(ticket.names.second, style = name, color = Theme.ink, maxLines = 1)
-    }
-    val small = style(11, FontWeight.Medium)
-    @Composable
-    fun RowScope.Small(text: String, side: TextAlign, share: Float) =
-        Text(text, Modifier.weight(share), Theme.inkDim, style = small, textAlign = side, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Row(Modifier.padding(top = 3.dp, bottom = 12.dp)) {
-        Small(ticket.details.first, TextAlign.Start, 1f)
-        Small(ticket.date, TextAlign.Center, 1.4f)
-        Small(ticket.details.second, TextAlign.End, 1f)
-    }
-    Dashes(Theme.line, Modifier.fillMaxWidth())
-}
-
-@Composable
-private fun Dashes(color: Color, modifier: Modifier) = Canvas(modifier.height(1.5.dp)) {
+internal fun Dashes(color: Color, modifier: Modifier) = Canvas(modifier.height(1.5.dp)) {
     drawLine(
         color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height,
         pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),

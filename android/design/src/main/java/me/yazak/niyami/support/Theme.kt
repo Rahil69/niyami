@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -110,8 +112,8 @@ fun NiyamiTheme(content: @Composable () -> Unit) {
     )
 }
 
-fun Modifier.paperBackground() =
-    background(Brush.verticalGradient(listOf(Theme.paper, Theme.paperDeep)))
+fun Modifier.paperBackground(shape: Shape = RectangleShape) =
+    background(Brush.verticalGradient(listOf(Theme.paper, Theme.paperDeep)), shape)
 
 /** A small pill for tags and prices. */
 @Composable

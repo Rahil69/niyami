@@ -3,27 +3,44 @@
 Getting around the Maldives, as a native Android app: Maldivian flights (maldivian.aero)
 and RTL's buses and ferries (rtl.mv), from the Transport app.
 
-The app opens on **Book a flight**. The bar at its top leads to the other services, each a page of its
-own: **Bus**, **Ferry** and **Taxi**. The title, pills, route and button travel to their places on a
-sheet over the live map, and back again with **Flights**.
+The app opens on **Flights**. The bar at its top leads to **RTL** and **Taxi**, and the one at the bottom
+(`Home.kt`) to **Logs**, with every ticket on this phone, and **Account**, with saved passengers and
+clearing the airline's cookies. It is laid out like the iOS app.
 
-Bus and Ferry each have their own trip search, tickets, favourites and routes, on that sheet. Swiped
-down it shows only the bar, half way the trip search, and swiped up everything else. A route or stop
-on the map is a smaller sheet: swipe it up for the whole page, or down to close it. **Taxi** is only a
-place for one: no taxi service is connected, and its page says so.
+RTL has buses and ferries on one page, which covers a live map until it is pulled down. Trips go between
+islands (`TravelPlaces.kt`), starting from the one the visitor is on. A search shows the routes on the map,
+with a card for each. Buses are drawn in 3D by `BusPicture.kt`, once for each way they face. **Taxi** only
+says that there are none yet.
 
 Tickets are in a wallet (`Wallet.kt` in `:design`), one for each service. At most two stick
 out of it, and pressing it opens the list of all of them.
 
 Flights started as the port in commit `3e37769`.
-It follows the iOS design up to commit `8b1aeab`, and shares it with RTL through `:design`.
+It follows the iOS design up to commit `24dae82`, and shares it with RTL through `:design`.
 
 ## Flights
 
 The airline has no public API: a booking crosses three sites and is gated by Cloudflare
 Turnstile and an engine browser check. Niyami drives a **hidden WebView** through the real
 flow and draws **Jetpack Compose** screens on top. The WebView is only shown when Turnstile
-wants a tap, or if the payment hand-off gets stuck.
+wants a tap. Paying never shows it.
+
+That page takes more memory than the rest of the app, so `SaveBrowser` in `MainActivity.kt` unloads it
+45 seconds after another page is opened, and in the background, but never during a search, booking or payment.
+
+What keeps a search quick, mostly on slow phones:
+
+- The airports of the last time are kept in `airports.json`, so the app can be used at once.
+- The home page and its check are made ready while the person is still choosing, and renewed before the
+  check's pass runs out. The page must count as visible for that: Android slows hidden ones too much.
+- `PageWeight.kt` leaves out what is never seen: the home page's pictures, fonts and trackers, and the
+  program of the results page. The check, the airline's own scripts and all payment pages are untouched.
+- `Engine.greet` visits the booking site ahead, so that its own browser check is done before the first search.
+- `Engine.readyNext` opens a second home page while results show, so that its check is done for the next search.
+  The page of the results stays, as the booking goes on from it.
+- `onlySearch.js` removes the unused "manage booking" and "check in" forms, each of which runs its own check.
+
+`adb logcat -s NiyamiSearch` shows how long each part took, without what was searched.
 
 ## Build and run
 
