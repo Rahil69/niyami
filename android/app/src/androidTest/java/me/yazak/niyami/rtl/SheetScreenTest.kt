@@ -52,18 +52,18 @@ class SheetScreenTest {
     }
 
     @Test
-    fun taxisSayThatTheyAreNotBookableYet() {
+    fun taxisHaveTheirOwnCardOnTheMap() {
         ui.mainClock.autoAdvance = false
         ui.setContent { NiyamiTheme { RtlApp(onClose = {}, onFlights = {}) } }
         settle()
-        ui.onNodeWithText("Taxi").performClick()
+        ui.onNodeWithContentDescription("Taxi").performClick()
         settle()
-        ui.onNodeWithText("Taxis aren't here yet").assertIsDisplayed()
+        ui.onNodeWithText("Where to?").assertIsDisplayed()
         ui.onNodeWithContentDescription("Search route, stop or island").assertDoesNotExist()
-        ui.onNodeWithText("RTL").performClick()
+        ui.onNodeWithContentDescription("RTL").performClick()
         settle()
         waitFor("Search Buses")
-        ui.onNodeWithText("Taxis aren't here yet").assertDoesNotExist()
+        ui.onNodeWithText("Where to?").assertDoesNotExist()
     }
 
     @Test
@@ -99,7 +99,7 @@ class SheetScreenTest {
         assertTrue("${top()} is not below $closedTop", top() > closedTop + 100.dp)
         assertEquals(false, model.isAtRoot)
         ui.onNodeWithText("From").assertIsDisplayed()
-        ui.onNodeWithText("Flights").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Flights").assertIsDisplayed()
         // Back covers the map before it leaves.
         back()
         assertEquals(closedTop.value, top().value, 1f)
@@ -113,7 +113,7 @@ class SheetScreenTest {
         settle()
         assertEquals(closedTop.value, top().value, 1f)
 
-        ui.onNodeWithText("Flights").performClick()
+        ui.onNodeWithContentDescription("Flights").performClick()
         settle()
         assertEquals(1, flights)
         back()
